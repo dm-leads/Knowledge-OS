@@ -178,7 +178,10 @@ def test_unapproved_template_refused(env, monkeypatch):
     d = _allow(p, [["@adm_a", "админ", "", ""]])
     sent = []
     monkeypatch.setattr(collect, "client", lambda acc: _client({"adm_a": _U(11)}, sent))
-    assert _run(p, _queue(tmp, [["@adm_a", "админ", "чат=А", "отправить"]]), send=True) == 0
+    q = _queue(tmp, [["@adm_a", "админ", "чат=А", "отправить"]])
+    assert _run(p, q, send=False) == 0                    # сухой прогон показывает текст, ничего не пишет
+    assert sent == [] and K.journal(d) == []
+    assert _run(p, q, send=True) == 0
     assert sent == [] and "не утверждён" in K.journal(d)[-1]["исход"]
 
 

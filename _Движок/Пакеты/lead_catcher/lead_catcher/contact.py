@@ -106,21 +106,21 @@ def parse_fields(s: str) -> dict[str, str]:
     return out
 
 
-def load_template(p: Profile, name: str) -> tuple[str | None, str]:
-    """(текст, причина отказа). Первая строка шаблона — «утверждено: ГГГГ-ММ-ДД, кто»; затем «---» и текст."""
+def load_template(p: Profile, name: str) -> tuple[str | None, str, bool]:
+    """(текст, причина отказа, утверждён ли). Первая строка — «утверждено: ГГГГ-ММ-ДД, кто»; затем «---» и текст.
+    Неутверждённый шаблон отправка не берёт; сухой прогон показывает его текст с пометкой."""
     if name.strip() == START:
-        return START, ""
+        return START, "", True
     tdir = cfg(p).templates
     f = (tdir / f"{name}.txt").resolve()
     if tdir.resolve() not in f.parents or not f.is_file():
-        return None, f"нет шаблона {name!r} в {tdir}"
+        return None, f"нет шаблона {name!r} в {tdir}", False
     raw = f.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
     head, sep, body = raw.partition("\n---\n")
     if not sep:
-        return None, f"шаблон {name!r}: нет строки «---» после заголовка"
-    if not APPROVED_RX.match(head.strip().splitlines()[0] if head.strip() else ""):
-        return None, f"шаблон {name!r} не утверждён (нет строки «утверждено: ГГГГ-ММ-ДД, кто»)"
-    return body.strip(), ""
+        return None, f"шаблон {name!r}: нет строки «---» после заголовка", False
+    ok = bool(APPROVED_RX.match(head.strip().splitlines()[0] if head.strip() else ""))
+    return body.strip(), "" if ok else f"шаблон {name!r} не утверждён (нет строки «утверждено: ГГГГ-ММ-ДД, кто»)", ok
 
 
 def render(body: str, fields: dict[str, str]) -> tuple[str | None, str]:
@@ -321,8 +321,8 @@ async def send(p: Profile, acc: Account, queue: Path, send: bool = False, now_fn
             if h in this_run:
                 log("пропуск: этому адресату в этом прогоне уже писали — следующее сообщение в следующем прогоне")
                 continue
-            body, why = load_template(p, tpl)
-            if body is None:
+            body, why, approved = load_template(p, tpl)
+            if body is None or (send and not approved):
                 log(f"пропуск: {why}")
                 continue
             try:
@@ -379,9 +379,11 @@ async def send(p: Profile, acc: Account, queue: Path, send: bool = False, now_fn
                     log("пропуск: администратор ответил — дальше переписку ведёт человек", text)
                     continue
             if not send:
-                ok_status = r.get("статус", "").lower() == SEND_STATUS
-                log("отправил бы" if ok_status else "отправил бы после «отправить»", text)
-                print("     текст: " + text.replace("\n", " ")[:400])
+                waits = [w for w, cond in (("утверждения шаблона", not approved),
+                                           ("статуса «отправить»", r.get("статус", "").lower() != SEND_STATUS)) if cond]
+                log("отправил бы" + (f" после {' и '.join(waits)}" if waits else ""), text)
+                print("     текст: " + text.replace("\n", " ")[:900])
+                this_run.add(h)
                 continue
             try:
                 out = await c.send_message(ent, text)
