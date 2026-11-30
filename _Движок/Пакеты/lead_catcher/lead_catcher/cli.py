@@ -12,6 +12,11 @@
   reply --queue ФАЙЛ [--send]  ответ автору вопроса в личку по одобренной очереди (только при outreach.enabled;
                              без --send — сухой прогон); номер — outreach.account
   inbox                      ответы жителей на наши сообщения — в private_dir, сводка обезличенно
+  contact-send --queue ФАЙЛ [--send]  сообщение администратору или рекламному боту из белого списка по
+                             утверждённому шаблону (только при contact.enabled; без --send — сухой прогон);
+                             номер — contact.account
+  contact-inbox              ответы администраторов и ботов — в private_dir/контакты, сводка обезличенно
+  contact-stop [причина] / contact-resume   стоп-кран контакта: включить / снять (решение человека)
 
 Всё, что печатается после загрузки профиля, проходит маску секретов: значения ключей и логин/пароль прокси
 заменяются на ***. Код выхода 4 — стоп-сигнал аккаунта (сбор остановлен, номер не переключён).
@@ -40,7 +45,8 @@ class _Masked(io.TextIOBase):
 
 
 def _parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="lead_catcher", description=f"Ловец лидов {__version__} — чтение; ответы авторам — только при outreach.enabled")
+    ap = argparse.ArgumentParser(prog="lead_catcher", description=f"Ловец лидов {__version__} — чтение; ответы авторам — только при outreach.enabled; "
+                                 "администраторам и ботам — только при contact.enabled")
     ap.add_argument("--instance", required=True, help="папка экземпляра проекта (с profile.yaml)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     o = sub.add_parser("onboard")
@@ -81,6 +87,13 @@ def _parser() -> argparse.ArgumentParser:
     rp.add_argument("--queue", required=True, help="CSV «;»: ссылка;текст;статус (берутся строки «отправить»)")
     rp.add_argument("--send", action="store_true", help="отправить по-настоящему; без флага — сухой прогон")
     sub.add_parser("inbox")
+    cs = sub.add_parser("contact-send")
+    cs.add_argument("--queue", required=True, help="CSV «;»: адресат;шаблон;поля;статус (берутся строки «отправить»)")
+    cs.add_argument("--send", action="store_true", help="отправить по-настоящему; без флага — сухой прогон")
+    sub.add_parser("contact-inbox")
+    cst = sub.add_parser("contact-stop")
+    cst.add_argument("why", nargs="*", default=["вручную"])
+    sub.add_parser("contact-resume")
     return ap
 
 
@@ -186,6 +199,21 @@ def _run(argv: list[str] | None = None) -> int:
         if a.cmd == "reply":
             return asyncio.run(O.reply(p, acc, Path(a.queue), send=a.send))
         return asyncio.run(O.inbox(p, acc))
+
+    if a.cmd in ("contact-send", "contact-inbox", "contact-stop", "contact-resume"):
+        from lead_catcher import contact as K
+        K.cfg(p)
+        if a.cmd == "contact-stop":
+            print(K.set_stop(p, " ".join(a.why)))
+            return 0
+        if a.cmd == "contact-resume":
+            print(K.clear_stop(p))
+            return 0
+        acc = A.resolve(p, p.contact.account)
+        print(f"аккаунт №{acc.number} (contact); сеть: {acc.net_label}")
+        if a.cmd == "contact-send":
+            return asyncio.run(K.send(p, acc, Path(a.queue), send=a.send))
+        return asyncio.run(K.inbox(p, acc))
 
     from lead_catcher import collect as C
     acc = A.resolve(p, None)

@@ -86,6 +86,54 @@ def _outreach(d: dict | None, accs: dict) -> Outreach | None:
     return o
 
 
+@dataclass(frozen=True)
+class Contact:
+    """Контакт с администраторами и рекламными ботами чатов (ADR-0010). Выключено, пока нет contact.enabled: true."""
+    account: int
+    required_phrase: str          # кто пишет — в каждом сообщении администратору
+    templates: Path               # папка шаблонов экземпляра (*.txt с «утверждено: …»)
+    per_day: int = 5              # новых адресатов в сутки на номер
+    interval_s: tuple[int, int] = (240, 720)
+    window: tuple[int, int] = (10, 20)
+    utc_offset_hours: int = 3
+    repeat_after_days: int = 3    # повтор администратору — не раньше
+    max_touches: int = 2          # касаний одного администратора всего
+    bot_max_messages: int = 10    # сообщений боту за диалог
+    max_chars: int = 900
+
+
+def _contact(d: dict | None, accs: dict, root: Path) -> Contact | None:
+    if not d or not d.get("enabled"):
+        return None
+    n = d.get("account")
+    if n not in accs:
+        raise ProfileError(f"contact.account={n!r} — такого номера нет в accounts")
+    phrase = str(d.get("required_phrase") or "").strip()
+    if len(phrase) < 10:
+        raise ProfileError("contact.required_phrase — фраза «кто пишет» (от 10 знаков) обязательна")
+    iv = d.get("interval_s", [240, 720])
+    win = d.get("window", [10, 20])
+    o = Contact(int(n), phrase, _path(root, d.get("templates", "templates"), "contact.templates"),
+                int(d.get("per_day", 5)), (int(iv[0]), int(iv[1])), (int(win[0]), int(win[1])),
+                int(d.get("utc_offset_hours", 3)), int(d.get("repeat_after_days", 3)), int(d.get("max_touches", 2)),
+                int(d.get("bot_max_messages", 10)), int(d.get("max_chars", 900)))
+    if not (1 <= o.per_day <= 15):
+        raise ProfileError("contact.per_day — от 1 до 15 новых адресатов в сутки")
+    if not (60 <= o.interval_s[0] <= o.interval_s[1]):
+        raise ProfileError("contact.interval_s — [от, до] секунд, от не меньше 60")
+    if not (0 <= o.window[0] < o.window[1] <= 24):
+        raise ProfileError("contact.window — [час начала, час конца]")
+    if o.repeat_after_days < 3:
+        raise ProfileError("contact.repeat_after_days — не меньше 3")
+    if not (1 <= o.max_touches <= 2):
+        raise ProfileError("contact.max_touches — 1 или 2")
+    if not (1 <= o.bot_max_messages <= 20):
+        raise ProfileError("contact.bot_max_messages — от 1 до 20")
+    if not (100 <= o.max_chars <= 1500):
+        raise ProfileError("contact.max_chars — от 100 до 1500")
+    return o
+
+
 @dataclass
 class Profile:
     root: Path
@@ -101,6 +149,7 @@ class Profile:
     messages_per_day: int = 500
     private_dir: Path | None = None   # контакты администраторов и полные описания — вне git
     outreach: "Outreach | None" = None  # ответы авторам вопросов; None — отправка выключена
+    contact: "Contact | None" = None    # администраторы и боты чатов из белого списка; None — выключено
     _env: dict[str, str] | None = field(default=None, repr=False)
 
     # --- секреты ---
@@ -227,6 +276,7 @@ def load(instance_dir: str | Path) -> Profile:
         messages_per_day=int(pace.get("messages_per_day_to_model", 500)),
         private_dir=_path(root, d.get("private_dir"), "private_dir", required=False),
         outreach=_outreach(d.get("outreach"), accs),
+        contact=_contact(d.get("contact"), accs, root),
     )
 
 
