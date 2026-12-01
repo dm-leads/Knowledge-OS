@@ -220,6 +220,28 @@ def test_admin_repeat_rules(env, monkeypatch):
     assert [u for u, _, _ in sent] == [11, 12, 11]            # adm_b ответил — второе касание не уходит
 
 
+def test_first_touch_to_admin_is_short(env, monkeypatch):
+    tmp, inst = env
+    p = _enable(inst)
+    t = inst / "templates"
+    long_txt = f"Здравствуйте! Я Пётр, {PHRASE}. " + "Расскажу подробно о нашем предложении. " * 9
+    assert len(long_txt) > 300
+    (t / "длинный.txt").write_text(f"утверждено: 2026-12-01, Пётр\n---\n{long_txt}\n", encoding="utf-8")
+    d = _allow(p, [["@adm_a", "админ", "", ""]])
+    sent, inc = [], {}
+    monkeypatch.setattr(collect, "client", lambda acc: _client({"adm_a": _U(11)}, sent, inc))
+    _run(p, _queue(tmp, [["@adm_a", "длинный", "", "отправить"]]), send=True)
+    assert sent == [] and "первое касание длиннее 300" in K.journal(d)[-1]["исход"]
+    _run(p, _queue(tmp, [["@adm_a", "админ", "чат=А", "отправить"]]), send=True)
+    assert len(sent) == 1                                     # короткий вопрос уходит
+    _run(p, _queue(tmp, [["@adm_a", "длинный", "", "отправить"]]), send=True, now=NOON + dt.timedelta(days=4))
+    assert len(sent) == 2                                     # не первое касание — потолок max_chars
+    f = inst / "profile.yaml"
+    f.write_text(f.read_text(encoding="utf-8") + "  first_max_chars: 50\n", encoding="utf-8")
+    with pytest.raises(P.ProfileError, match="first_max_chars"):
+        P.load(inst)
+
+
 def test_bot_next_only_after_answer(env, monkeypatch):
     tmp, inst = env
     p = _enable(inst)

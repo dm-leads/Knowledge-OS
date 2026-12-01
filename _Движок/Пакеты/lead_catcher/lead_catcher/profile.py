@@ -100,6 +100,7 @@ class Contact:
     max_touches: int = 2          # касаний одного администратора всего
     bot_max_messages: int = 10    # сообщений боту за диалог
     max_chars: int = 900
+    first_max_chars: int = 300    # первое касание администратора — короткий вопрос, не «портянка» (01.12.2026)
 
 
 def _contact(d: dict | None, accs: dict, root: Path) -> Contact | None:
@@ -116,7 +117,8 @@ def _contact(d: dict | None, accs: dict, root: Path) -> Contact | None:
     o = Contact(int(n), phrase, _path(root, d.get("templates", "templates"), "contact.templates"),
                 int(d.get("per_day", 5)), (int(iv[0]), int(iv[1])), (int(win[0]), int(win[1])),
                 int(d.get("utc_offset_hours", 3)), int(d.get("repeat_after_days", 3)), int(d.get("max_touches", 2)),
-                int(d.get("bot_max_messages", 10)), int(d.get("max_chars", 900)))
+                int(d.get("bot_max_messages", 10)), int(d.get("max_chars", 900)),
+                int(d.get("first_max_chars", 300)))
     if not (1 <= o.per_day <= 15):
         raise ProfileError("contact.per_day — от 1 до 15 новых адресатов в сутки")
     if not (60 <= o.interval_s[0] <= o.interval_s[1]):
@@ -131,6 +133,8 @@ def _contact(d: dict | None, accs: dict, root: Path) -> Contact | None:
         raise ProfileError("contact.bot_max_messages — от 1 до 20")
     if not (100 <= o.max_chars <= 1500):
         raise ProfileError("contact.max_chars — от 100 до 1500")
+    if not (100 <= o.first_max_chars <= min(600, o.max_chars)):
+        raise ProfileError("contact.first_max_chars — от 100 до 600 и не больше max_chars")
     return o
 
 
