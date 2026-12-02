@@ -17,6 +17,9 @@
                              номер — contact.account
   contact-inbox              ответы администраторов и ботов — в private_dir/контакты, сводка обезличенно
   contact-stop [причина] / contact-resume   стоп-кран контакта: включить / снять (решение человека)
+  contact-reply --queue ФАЙЛ [--send]  ответ в начатом диалоге — только тому, кто ответил; текст — утверждённая
+                             строка очереди (хэш) или утверждённый шаблон ответа; отправка — при contact.reply.enabled
+  contact-reply-stop [причина] / contact-reply-resume   стоп-кран ответов (отдельный от стоп-крана новых адресатов)
 
 Всё, что печатается после загрузки профиля, проходит маску секретов: значения ключей и логин/пароль прокси
 заменяются на ***. Код выхода 4 — стоп-сигнал аккаунта (сбор остановлен, номер не переключён).
@@ -94,6 +97,15 @@ def _parser() -> argparse.ArgumentParser:
     cst = sub.add_parser("contact-stop")
     cst.add_argument("why", nargs="*", default=["вручную"])
     sub.add_parser("contact-resume")
+    cr = sub.add_parser("contact-reply")
+    cr.add_argument("--queue", required=True,
+                    help="CSV «;»: адресат;шаблон;текст;хэш;ссылки;статус;утвердил;время;ошибка (берутся «отправить»)")
+    g = cr.add_mutually_exclusive_group()
+    g.add_argument("--send", action="store_true", help="отправить по-настоящему; без флага — сухой прогон")
+    g.add_argument("--dry-run", action="store_true", help="сухой прогон (так и без флага)")
+    crs = sub.add_parser("contact-reply-stop")
+    crs.add_argument("why", nargs="*", default=["вручную"])
+    sub.add_parser("contact-reply-resume")
     return ap
 
 
@@ -214,6 +226,20 @@ def _run(argv: list[str] | None = None) -> int:
         if a.cmd == "contact-send":
             return asyncio.run(K.send(p, acc, Path(a.queue), send=a.send))
         return asyncio.run(K.inbox(p, acc))
+
+    if a.cmd in ("contact-reply", "contact-reply-stop", "contact-reply-resume"):
+        from lead_catcher import contact as K
+        from lead_catcher import reply as R
+        K.cfg(p)
+        if a.cmd == "contact-reply-stop":
+            print(R.set_reply_stop(p, " ".join(a.why)))
+            return 0
+        if a.cmd == "contact-reply-resume":
+            print(R.clear_reply_stop(p))
+            return 0
+        acc = A.resolve(p, p.contact.account)
+        print(f"аккаунт №{acc.number} (contact-reply); сеть: {acc.net_label}")
+        return asyncio.run(R.reply(p, acc, Path(a.queue), send=a.send))
 
     from lead_catcher import collect as C
     acc = A.resolve(p, None)

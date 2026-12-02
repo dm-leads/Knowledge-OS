@@ -1,0 +1,316 @@
+"""Ответы в начатых диалогах с администраторами и ботами — `contact-reply` (дополнение ADR-0010 от 02.12.2026).
+
+Агент готовит ответ, человек утверждает, ловец отправляет. Защиты — в коде:
+- ответ только тому, кто ответил: адресат из белого списка, не в стоп-листе, и в диалоге есть входящее сообщение
+  позже нашего последнего исходящего (нашего — любого: ловца или ручного). Нет входящего — отказ: новым людям
+  команда не пишет ни при каких условиях;
+- одно наше сообщение на одно входящее: после отправки наше сообщение позже входящего, следующая строка тому же
+  адресату — отказ, пока он не ответит снова;
+- текст — либо строка очереди, утверждённая человеком (статус «отправить», «утвердил» не пусто, текст совпадает с
+  хэшем строки до символа), либо утверждённый шаблон ответа (`<templates>/ответы/*.txt` с первой строкой
+  «утверждено: ГГГГ-ММ-ДД, кто») — по нему строки уходят без поштучного «да», в тех же лимитах;
+- длина до contact.reply.max_chars (900); ссылки — только если в строке «ссылки» = «да»;
+- отправка — только при contact.reply.enabled: true и с флагом --send; без него — сухой прогон;
+- свой стоп-кран `стоп-ответы.flag` (contact-reply-stop / contact-reply-resume); стоп-кран новых адресатов
+  ответы не держит. Любой стоп-сигнал Telegram — PeerFlood, бан, и в ответах любое ожидание FloodWait — стоп
+  прогона, запись в stops.jsonl и оба стоп-крана; свежий стоп номера (24 ч) — отправка не начинается;
+- лимиты: наших сообщений в сутки и в час (ответы ловца плюс ручные сообщения человека из ручные-отправки.jsonl),
+  случайная пауза между отправками, окно часов contact.window;
+- после отправки сообщение читается обратно из диалога; журнал — журнал-ответов.jsonl (хэш текста, id сообщения,
+  id входящего), журнал первых касаний не трогается; итог строки — в CSV очереди (статус, время, ошибка).
+"""
+from __future__ import annotations
+
+import asyncio
+import csv
+import datetime as dt
+import hashlib
+import random
+from pathlib import Path
+
+from lead_catcher.accounts import Account
+from lead_catcher.contact import (LINK_RX, APPROVED_RX, _append, _jsonl, _short, allowlist, blocked, cfg, contact_dir,
+                                  journal, local_now, in_window, norm, reply_flag, stop_all)
+from lead_catcher.outreach import NOT_DELIVERED, fresh_stop
+from lead_catcher.profile import Profile, ProfileError
+from lead_catcher.stops import classify
+
+SEND, DRAFT, SENT, REFUSED = "отправить", "черновик", "отправлено", "отказ"
+COLUMNS = ["адресат", "шаблон", "текст", "хэш", "ссылки", "статус", "утвердил", "время", "ошибка"]
+JOURNAL = "журнал-ответов.jsonl"
+TEMPLATE_DIR = "ответы"
+
+
+def text_hash(text: str) -> str:
+    """Хэш утверждённого текста: 12 знаков sha1 от текста без крайних пробелов."""
+    return hashlib.sha1((text or "").strip().encode("utf-8")).hexdigest()[:12]
+
+
+def set_reply_stop(p: Profile, why: str) -> str:
+    f = reply_flag(contact_dir(p))
+    f.write_text(f"{dt.datetime.now().isoformat(timespec='seconds')} {why}\n", encoding="utf-8")
+    return f"стоп-кран ответов включён: {f}. Снять — contact-reply-resume (решение человека)."
+
+
+def clear_reply_stop(p: Profile) -> str:
+    f = reply_flag(contact_dir(p))
+    if not f.exists():
+        return "стоп-крана ответов нет"
+    f.unlink()
+    return "стоп-кран ответов снят"
+
+
+def load_reply_template(p: Profile, name: str) -> tuple[str | None, str, bool]:
+    """(текст, причина отказа, утверждён ли) — шаблон ответа из <templates>/ответы/<имя>.txt; полей нет."""
+    tdir = (cfg(p).templates / TEMPLATE_DIR).resolve()
+    f = (tdir / f"{name.strip()}.txt").resolve()
+    if tdir not in f.parents or not f.is_file():
+        return None, f"нет шаблона ответа {name!r} в {tdir}", False
+    raw = f.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+    head, sep, body = raw.partition("\n---\n")
+    if not sep:
+        return None, f"шаблон ответа {name!r}: нет строки «---» после заголовка", False
+    if "{" in body:
+        return None, f"шаблон ответа {name!r}: подстановок нет — уберите {{…}}", False
+    ok = bool(APPROVED_RX.match(head.strip().splitlines()[0] if head.strip() else ""))
+    return body.strip(), "" if ok else f"шаблон ответа {name!r} не утверждён", ok
+
+
+def read_rows(f: Path) -> list[dict]:
+    if not f.is_file():
+        raise ProfileError(f"нет очереди ответов {f}")
+    with f.open(encoding="utf-8-sig", newline="") as fh:
+        rows = [{(k or "").strip(): (v or "").strip() for k, v in r.items()} for r in csv.DictReader(fh, delimiter=";")]
+    return rows
+
+
+def write_rows(f: Path, rows: list[dict]) -> None:
+    cols = COLUMNS + [k for r in rows for k in r if k not in COLUMNS]
+    cols = list(dict.fromkeys(cols))
+    with f.open("w", encoding="utf-8-sig", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=cols, delimiter=";", lineterminator="\r\n", extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+
+
+def outgoing_counts(d: Path, account: int, o, now: dt.datetime) -> tuple[int, int]:
+    """Наших сообщений за местные сутки и за последний час: ответы ловца плюс ручные сообщения человека."""
+    times = [r.get("время", "") for r in _jsonl(d / JOURNAL)
+             if r.get("исход") == SENT and str(r.get("аккаунт")) == str(account)]
+    times += [r.get("дата", "") for r in _jsonl(d / "ручные-отправки.jsonl")]
+    day = local_now(o, now).date()
+    n_day = n_hour = 0
+    for t in times:
+        try:
+            x = dt.datetime.fromisoformat(t)
+        except (TypeError, ValueError):
+            continue
+        if x.tzinfo is None:
+            x = x.replace(tzinfo=dt.timezone.utc)
+        if local_now(o, x).date() == day:
+            n_day += 1
+        if dt.timedelta(0) <= now - x < dt.timedelta(hours=1):
+            n_hour += 1
+    return n_day, n_hour
+
+
+async def reply(p: Profile, acc: Account, queue: Path, send: bool = False, now_fn=None) -> int:
+    """Код выхода: 0 — прошло, 1 — сбой записи или неизвестный отказ, 2 — отказ до начала, 4 — стоп аккаунта."""
+    from telethon.errors import FloodWaitError, RPCError
+    from telethon.tl.types import User
+
+    from lead_catcher.collect import _connected
+    from lead_catcher.contact import _entity
+
+    o = cfg(p)
+    r_cfg = o.reply
+    if acc.number != o.account:
+        raise ProfileError(f"контакт закреплён за номером {o.account} (contact.account), а не {acc.number}")
+    if send and not r_cfg.enabled:
+        print("ОТКАЗ: ответы выключены — в профиле нет contact.reply.enabled: true (решение человека). "
+              "Сухой прогон — без --send.")
+        return 2
+    d = contact_dir(p)
+    now_fn = now_fn or (lambda: dt.datetime.now(dt.timezone.utc))
+    if reply_flag(d).exists():
+        print(f"ОТКАЗ: включён стоп-кран ответов ({reply_flag(d).read_text(encoding='utf-8').strip()}). "
+              "Снять — contact-reply-resume (решение человека).")
+        return 2
+    st = fresh_stop(p, acc.number)
+    if st:
+        print(f"ОТКАЗ: у номера {acc.number} стоп {st.get('time')}: {st.get('kind')} — отправку не начинаю.")
+        return 2
+    rows = read_rows(queue)
+    take = (SEND,) if send else (SEND, DRAFT)
+    todo = [i for i, r in enumerate(rows) if r.get("статус", "").lower() in take]
+    allow, stop_list = allowlist(d), blocked(d)
+    known_out = {(x.get("адрес"), int(x.get("наше") or 0)) for x in journal(d) + _jsonl(d / JOURNAL)}
+    known_out |= {(x.get("адрес"), int(x.get("id") or 0)) for x in _jsonl(d / "ручные-отправки.jsonl")}
+    n_day, n_hour = outgoing_counts(d, acc.number, o, now_fn())
+    mode = "ОТПРАВКА" if send else "сухой прогон (ничего не отправляется; отправить — флаг --send)"
+    print(f"{mode}; номер {acc.number}; строк к разбору: {len(todo)}; наших сообщений сегодня {n_day} из "
+          f"{r_cfg.per_day}, за час {n_hour} из {r_cfg.per_hour}; окно {o.window[0]}:00–{o.window[1]}:00; "
+          f"пауза {r_cfg.interval_s[0] // 60}–{r_cfg.interval_s[1] // 60} мин")
+    if send and not in_window(o, now_fn()):
+        print(f"ОТКАЗ: сейчас {local_now(o, now_fn()):%H:%M} — вне окна отправки")
+        return 2
+    jf = d / JOURNAL
+    before = len(_jsonl(jf))
+    written = sent_n = 0
+    this_run: set[str] = set()
+    c = await _connected(acc)
+    try:
+        for k, i in enumerate(todo, 1):
+            r = rows[i]
+            h = norm(r.get("адресат", ""))
+            tpl = r.get("шаблон", "")
+
+            def done(status: str | None, why: str = "", text: str = "", **extra):
+                """status None — строка остаётся как была (лимит, окно): повторить позже."""
+                nonlocal written
+                outcome = status if not why else f"{status or 'позже'}: {why}"
+                print(f"  {k}. {_short(h)}{f' [{tpl}]' if tpl else ''}: {outcome}")
+                if not send:
+                    return
+                if status:
+                    r["статус"] = status
+                r["ошибка"] = why
+                if status == SENT:
+                    r["время"] = local_now(o, now_fn()).strftime("%d.%m.%Y %H:%M")
+                _append(jf, {"время": now_fn().isoformat(timespec="seconds"),
+                             "время_местное": local_now(o, now_fn()).isoformat(timespec="seconds"),
+                             "аккаунт": acc.number, "адрес": h, "шаблон": tpl, "исход": outcome,
+                             "текст_хэш": text_hash(text) if text else "", **extra})
+                written += 1
+
+            if not h:
+                done(REFUSED, "пустой адресат")
+                continue
+            if h not in allow:
+                done(REFUSED, "адресата нет в белом списке")
+                continue
+            kind = allow[h]["тип"]
+            if h in stop_list:
+                done(REFUSED, "в списке «не писать»")
+                continue
+            if h in this_run:
+                done(REFUSED, "этому адресату в этом прогоне уже ответили — одно сообщение на одно входящее")
+                continue
+            if tpl:
+                text, why, approved = load_reply_template(p, tpl)
+                if text is None or (send and not approved):
+                    done(REFUSED, why)
+                    continue
+            else:
+                text, approved = r.get("текст", ""), True
+                if text_hash(text) != r.get("хэш", "").strip().lower():
+                    done(REFUSED, "текст не совпадает с утверждённым (хэш) — пересчитать хэш и утвердить заново")
+                    continue
+                if send and not r.get("утвердил", "").strip():
+                    done(REFUSED, "не указано, кто утвердил")
+                    continue
+            t = (text or "").strip()
+            if not t:
+                done(REFUSED, "пустой текст")
+                continue
+            if len(t) > r_cfg.max_chars:
+                done(REFUSED, f"длиннее {r_cfg.max_chars} знаков ({len(t)})", t)
+                continue
+            if LINK_RX.search(t) and r.get("ссылки", "").strip().lower() not in ("да", "yes", "1"):
+                done(REFUSED, "ссылка в тексте, а в строке не разрешено («ссылки» = «да»)", t)
+                continue
+            if send and (n_day >= r_cfg.per_day or n_hour >= r_cfg.per_hour):
+                lim = f"в сутки {r_cfg.per_day}" if n_day >= r_cfg.per_day else f"в час {r_cfg.per_hour}"
+                print(f"  лимит наших сообщений {lim} выбран — остальное позже")
+                done(None, f"лимит {lim}")
+                break
+            ent, why = await _entity(c, p, acc, h, strict=True)
+            if ent is None:
+                done(REFUSED, why, t)
+                continue
+            if not isinstance(ent, User) or ent.is_self or ent.deleted:
+                done(REFUSED, "адрес — не человек и не бот (группа, канал, мы сами или удалённый)", t)
+                continue
+            if kind == "бот" and not ent.bot:
+                done(REFUSED, "в списке «бот», а в Telegram это человек", t)
+                continue
+            if kind == "админ" and ent.bot:
+                done(REFUSED, "в списке «админ», а в Telegram это бот", t)
+                continue
+            try:
+                msgs = sorted(await c.get_messages(ent, limit=30), key=lambda m: m.id)
+            except FloodWaitError as e:
+                raise stop_all(p, acc.number, f"ожидание {e.seconds} с (ответы)", "FloodWaitError")
+            except RPCError as e:
+                ks = classify(e)
+                if ks:
+                    raise stop_all(p, acc.number, ks, type(e).__name__)
+                done(REFUSED, f"диалог не прочитать ({type(e).__name__})", t)
+                continue
+            for m in msgs:          # ручные сообщения человека — тоже касания, в общий учёт
+                if m.out and (h, m.id) not in known_out:
+                    _append(d / "ручные-отправки.jsonl", {"адрес": h, "id": m.id,
+                                                          "дата": m.date.isoformat(timespec="seconds"),
+                                                          "текст": m.message or "[не текст]"})
+                    known_out.add((h, m.id))
+            last_in = max((m.id for m in msgs if not m.out), default=0)
+            last_out = max((m.id for m in msgs if m.out), default=0)
+            if not last_in:
+                done(REFUSED, "в диалоге нет входящих — новым людям не пишем", t)
+                continue
+            if last_out > last_in:
+                done(REFUSED, "на последнее входящее уже ответили — ждём нового сообщения", t)
+                continue
+            if not send:
+                waits = [w for w, cond in (("утверждения шаблона", not approved),
+                                           ("статуса «отправить»", r.get("статус", "").lower() != SEND),
+                                           ("«утвердил»", not tpl and not r.get("утвердил", "").strip())) if cond]
+                done("отправил бы" + (f" после {', '.join(waits)}" if waits else ""), "", t)
+                print("     текст: " + t.replace("\n", " ")[:900])
+                this_run.add(h)
+                continue
+            try:
+                out = await c.send_message(ent, t)
+                back = await c.get_messages(ent, ids=out.id)
+            except FloodWaitError as e:
+                raise stop_all(p, acc.number, f"ожидание {e.seconds} с (ответы)", "FloodWaitError")
+            except RPCError as e:
+                ks = classify(e)
+                if ks:
+                    raise stop_all(p, acc.number, ks, type(e).__name__)
+                name = type(e).__name__
+                if any(x in name or x in str(e) for x in NOT_DELIVERED):
+                    done(REFUSED, f"не доставлено: {name}", t)
+                    continue
+                done(None, f"неизвестный отказ Telegram {name} — прогон остановлен до разбора", t)
+                return 1
+            ok = back is not None and (back.message or "").strip() == t
+            if ok:
+                done(SENT, "", t, наше=out.id, ответ_на=last_in, user_id=ent.id, тип=kind)
+                sent_n += 1
+                n_day += 1
+                n_hour += 1
+                this_run.add(h)
+                known_out.add((h, out.id))
+            else:
+                done(None, "отправлено, но не прочитано обратно — проверить диалог руками", t, наше=out.id)
+            if k < len(todo):
+                w = random.uniform(*r_cfg.interval_s)
+                print(f"     пауза {w / 60:.1f} мин")
+                await asyncio.sleep(w)
+                if not in_window(o, now_fn()) or reply_flag(d).exists():
+                    print("  окно закончилось или включён стоп-кран ответов — остальное позже")
+                    break
+    finally:
+        await c.disconnect()
+        if send:
+            write_rows(queue, rows)
+    if send:
+        back_n = len(_jsonl(jf)) - before
+        print(f"отправлено {sent_n}; строк журнала ответов записано {written}, прочитано обратно {back_n}; "
+              f"журнал: {jf}; очередь обновлена: {queue}")
+        if todo and written == 0:
+            print("ОШИБКА: очередь не пуста, а в журнал не записано ни строки")
+            return 1
+        return 0 if back_n == written else 1
+    return 0

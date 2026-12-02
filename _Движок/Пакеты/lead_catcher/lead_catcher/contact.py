@@ -201,6 +201,23 @@ def clear_stop(p: Profile) -> str:
     return "стоп-кран снят"
 
 
+def reply_flag(d: Path) -> Path:
+    """Стоп-кран ответов (contact-reply) — свой, отдельно от стоп-крана новых адресатов."""
+    return d / "стоп-ответы.flag"
+
+
+def stop_all(p: Profile, account: int, kind: str, detail: str = ""):
+    """Стоп-сигнал Telegram останавливает всё: запись в stops.jsonl и оба стоп-крана (новые адресаты и ответы).
+    Снять — только человеку: contact-resume и contact-reply-resume."""
+    sig = stop(p, account, kind, detail)
+    d = contact_dir(p)
+    line = f"{dt.datetime.now().isoformat(timespec='seconds')} авто: {kind} (№{account})\n"
+    for f in (stop_flag(d), reply_flag(d)):
+        if not f.exists():
+            f.write_text(line, encoding="utf-8")
+    return sig
+
+
 # --- время и лимиты --------------------------------------------------------------------------------------------
 
 def local_now(o, now: dt.datetime) -> dt.datetime:
@@ -231,14 +248,15 @@ def _short(h: str) -> str:
 
 # --- отправка --------------------------------------------------------------------------------------------------
 
-async def _entity(c, p: Profile, acc: Account, handle: str):
+async def _entity(c, p: Profile, acc: Account, handle: str, strict: bool = False):
+    """strict — любое ожидание FloodWait — стоп (так в ответах: contact-reply)."""
     from telethon.errors import FloodWaitError, RPCError
 
     try:
         return await c.get_entity(handle), ""
     except FloodWaitError as e:
-        if e.seconds > MAX_WAIT_S:
-            raise stop(p, acc.number, classify(e) or f"ожидание {e.seconds} с", "FloodWaitError")
+        if strict or e.seconds > MAX_WAIT_S:
+            raise stop_all(p, acc.number, classify(e) or f"ожидание {e.seconds} с", "FloodWaitError")
         await asyncio.sleep(e.seconds + 5)
         return await c.get_entity(handle), ""
     except (ValueError, TypeError) as e:
@@ -246,7 +264,7 @@ async def _entity(c, p: Profile, acc: Account, handle: str):
     except RPCError as e:
         kind = classify(e)
         if kind:
-            raise stop(p, acc.number, kind, type(e).__name__)
+            raise stop_all(p, acc.number, kind, type(e).__name__)
         return None, f"адрес недоступен ({type(e).__name__})"
 
 
@@ -407,7 +425,7 @@ async def send(p: Profile, acc: Account, queue: Path, send: bool = False, now_fn
             except RPCError as e:
                 kind_stop = classify(e)
                 if kind_stop:
-                    raise stop(p, acc.number, kind_stop, type(e).__name__)
+                    raise stop_all(p, acc.number, kind_stop, type(e).__name__)
                 name = type(e).__name__
                 if any(x in name or x in str(e) for x in NOT_DELIVERED):
                     log(f"не доставлено: {name}", text)
@@ -472,7 +490,7 @@ async def inbox(p: Profile, acc: Account) -> int:
             except RPCError as e:
                 kind = classify(e)
                 if kind:
-                    raise stop(p, acc.number, kind, type(e).__name__)
+                    raise stop_all(p, acc.number, kind, type(e).__name__)
                 print(f"  {_short(h)}: не прочитать ({type(e).__name__})")
                 continue
             except ValueError:

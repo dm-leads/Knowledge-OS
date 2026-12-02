@@ -87,6 +87,33 @@ def _outreach(d: dict | None, accs: dict) -> Outreach | None:
 
 
 @dataclass(frozen=True)
+class Reply:
+    """Ответы в начатых диалогах (contact-reply, дополнение ADR-0010 от 02.12.2026). Отправка — только при
+    contact.reply.enabled: true; сухой прогон работает и без него, с этими же пределами."""
+    enabled: bool = False
+    per_day: int = 20             # наших сообщений в сутки (ответы ловца + ручные), местные сутки
+    per_hour: int = 6             # то же за последние 60 минут
+    interval_s: tuple[int, int] = (90, 240)
+    max_chars: int = 900
+
+
+def _reply(d: dict | None, max_chars: int) -> Reply:
+    d = d or {}
+    iv = d.get("interval_s", [90, 240])
+    r = Reply(bool(d.get("enabled", False)), int(d.get("per_day", 20)), int(d.get("per_hour", 6)),
+              (int(iv[0]), int(iv[1])), int(d.get("max_chars", min(900, max_chars))))
+    if not (1 <= r.per_day <= 50):
+        raise ProfileError("contact.reply.per_day — от 1 до 50")
+    if not (1 <= r.per_hour <= min(20, r.per_day)):
+        raise ProfileError("contact.reply.per_hour — от 1 до 20 и не больше per_day")
+    if not (60 <= r.interval_s[0] <= r.interval_s[1]):
+        raise ProfileError("contact.reply.interval_s — [от, до] секунд, от не меньше 60")
+    if not (50 <= r.max_chars <= min(900, max_chars)):
+        raise ProfileError("contact.reply.max_chars — от 50 до 900 и не больше contact.max_chars")
+    return r
+
+
+@dataclass(frozen=True)
 class Contact:
     """Контакт с администраторами и рекламными ботами чатов (ADR-0010). Выключено, пока нет contact.enabled: true."""
     account: int
@@ -101,6 +128,7 @@ class Contact:
     bot_max_messages: int = 10    # сообщений боту за диалог
     max_chars: int = 900
     first_max_chars: int = 300    # первое касание администратора — короткий вопрос, не «портянка» (01.12.2026)
+    reply: Reply = Reply()        # ответы в начатых диалогах (02.12.2026)
 
 
 def _contact(d: dict | None, accs: dict, root: Path) -> Contact | None:
@@ -118,7 +146,7 @@ def _contact(d: dict | None, accs: dict, root: Path) -> Contact | None:
                 int(d.get("per_day", 5)), (int(iv[0]), int(iv[1])), (int(win[0]), int(win[1])),
                 int(d.get("utc_offset_hours", 3)), int(d.get("repeat_after_days", 3)), int(d.get("max_touches", 2)),
                 int(d.get("bot_max_messages", 10)), int(d.get("max_chars", 900)),
-                int(d.get("first_max_chars", 300)))
+                int(d.get("first_max_chars", 300)), _reply(d.get("reply"), int(d.get("max_chars", 900))))
     if not (1 <= o.per_day <= 15):
         raise ProfileError("contact.per_day — от 1 до 15 новых адресатов в сутки")
     if not (60 <= o.interval_s[0] <= o.interval_s[1]):
