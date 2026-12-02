@@ -438,7 +438,11 @@ async def send(p: Profile, acc: Account, queue: Path, send: bool = False, now_fn
 
 async def inbox(p: Profile, acc: Account) -> int:
     """Ответы адресатов: новые входящие после нашего первого сообщения — в ответы.jsonl (private), сводка на экран
-    обезличенно. «Не пишите», «спам» — в стоп-лист. Сообщения прочитанными не отмечаются."""
+    обезличенно. «Не пишите», «спам» — в стоп-лист. Сообщения прочитанными не отмечаются.
+
+    С 1.8.1 читаются и диалоги, которые человек начал руками с этого номера: адресаты белого списка без записи в
+    журнале ловца. Наши сообщения, отправленные не ловцом (руками), — в ручные-отправки.jsonl: их видно, а журнал
+    отправок ловца они не меняют. Только чтение: ничего не отправляется и не отмечается прочитанным."""
     from telethon.errors import RPCError
 
     from lead_catcher.collect import _connected
@@ -449,23 +453,47 @@ async def inbox(p: Profile, acc: Account) -> int:
     first: dict[str, dict] = {}
     for r in jr:
         first.setdefault(r["адрес"], r)
+    ours = {(r["адрес"], int(r.get("наше") or 0)) for r in jr}
+    targets: list[tuple[str, dict | None]] = list(first.items())
+    targets += [(h, None) for h in allowlist(d) if h not in first]
     af = d / "ответы.jsonl"
+    mf = d / "ручные-отправки.jsonl"
     seen = {(r["адрес"], r["id"]) for r in _jsonl(af)}
+    seen_out = {(r["адрес"], r["id"]) for r in _jsonl(mf)}
     stop_list = blocked(d)
-    new = 0
+    new = manual_new = 0
     c = await _connected(acc)
     try:
-        for h, r in first.items():
+        for h, r in targets:
             try:
                 ent = await c.get_entity(h)
-                msgs = await c.get_messages(ent, min_id=int(r.get("наше") or 0) - 1, limit=50)
+                min_id = int(r.get("наше") or 0) - 1 if r else 0
+                msgs = sorted(await c.get_messages(ent, min_id=min_id, limit=50), key=lambda m: m.id)
             except RPCError as e:
                 kind = classify(e)
                 if kind:
                     raise stop(p, acc.number, kind, type(e).__name__)
                 print(f"  {_short(h)}: не прочитать ({type(e).__name__})")
                 continue
-            inc = [m for m in reversed(msgs) if not m.out]
+            except ValueError:
+                print(f"  {_short(h)}: адрес не найден")
+                continue
+            if r is None:
+                outs = [m for m in msgs if m.out]
+                if not outs:
+                    print(f"  {_short(h)}: диалога с этого номера нет")
+                    continue
+                msgs = [m for m in msgs if m.id >= outs[0].id]
+            for m in msgs:
+                if m.out and (h, m.id) not in ours and (h, m.id) not in seen_out:
+                    _append(mf, {"адрес": h, "id": m.id, "дата": m.date.isoformat(timespec="seconds"),
+                                 "текст": m.message or "[не текст]"})
+                    seen_out.add((h, m.id))
+                    manual_new += 1
+            for m in msgs:
+                if m.out and (h, m.id) not in ours:
+                    print(f"  {_short(h)}: наше вручную {m.date:%d.%m %H:%M}: {clean(m.message or '[не текст]')[:200]}")
+            inc = [m for m in msgs if not m.out]
             if not inc:
                 print(f"  {_short(h)}: ответа нет")
                 continue
@@ -488,4 +516,6 @@ async def inbox(p: Profile, acc: Account) -> int:
         await c.disconnect()
     back = len(_jsonl(af))
     print(f"новых ответов записано: {new}; всего в файле: {back}; файл: {af}")
+    if manual_new or mf.is_file():
+        print(f"наших сообщений вручную записано: {manual_new}; всего в файле: {len(_jsonl(mf))}; файл: {mf}")
     return 0

@@ -297,3 +297,21 @@ def test_inbox_records_and_opt_out(env, monkeypatch):
     monkeypatch.setattr(collect, "client", lambda acc: _client({"adm_a": _U(11)}, [], inc))
     assert asyncio.run(K.inbox(p, A.resolve(p, 1))) == 0
     assert "adm_a" in K.blocked(d) and len(K._jsonl(d / "ответы.jsonl")) == 1
+
+
+def test_inbox_reads_dialogs_started_by_hand(env, monkeypatch):
+    """Диалог, начатый человеком руками: адресат белого списка без записи в журнале ловца — читается; наше сообщение —
+    в ручные-отправки.jsonl, ответ — в ответы.jsonl; журнал отправок ловца не меняется; без диалога — пропуск."""
+    tmp, inst = env
+    p = _enable(inst)
+    d = _allow(p, [["@adm_a", "админ", "", ""], ["@adm_b", "админ", "", ""]])
+    inc = {11: [_M(5, "Здравствуйте! Я из компании Ромашка…", out=True), _M(6, "Пост 1 000 ₽. Какой ЖК?")]}
+    sent: list = []
+    monkeypatch.setattr(collect, "client", lambda acc: _client({"adm_a": _U(11), "adm_b": _U(12)}, sent, inc))
+    assert asyncio.run(K.inbox(p, A.resolve(p, 1))) == 0
+    assert asyncio.run(K.inbox(p, A.resolve(p, 1))) == 0          # повтор не дублирует
+    man = K._jsonl(d / "ручные-отправки.jsonl")
+    ans = K._jsonl(d / "ответы.jsonl")
+    assert [(r["адрес"], r["id"]) for r in man] == [("adm_a", 5)]
+    assert [(r["адрес"], r["id"]) for r in ans] == [("adm_a", 6)]
+    assert sent == [] and not (d / "журнал-отправок.jsonl").exists()
