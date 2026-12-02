@@ -90,6 +90,10 @@ def _parser() -> argparse.ArgumentParser:
     sg.add_argument("--limit", type=int, default=30)
     sg.add_argument("--strict-flood", action="store_true", help="любой FloodWait — стоп прогона")
     sg.add_argument("--day-cap", type=int, default=None, help="дневной потолок текстов ниже профильного (только понизить)")
+    th = sub.add_parser("thread")
+    th.add_argument("--links", required=True, help="файл: по ссылке t.me/<чат>/<номер> в строке (или CSV с такими ссылками)")
+    th.add_argument("--after", type=int, default=99, help="сколько следующих сообщений чата смотреть (до 190)")
+    th.add_argument("--strict-flood", action="store_true", help="любой FloodWait — стоп прогона")
     rp = sub.add_parser("reply")
     rp.add_argument("--queue", required=True, help="CSV «;»: ссылка;текст;статус (берутся строки «отправить»)")
     rp.add_argument("--send", action="store_true", help="отправить по-настоящему; без флага — сухой прогон")
@@ -254,6 +258,11 @@ def _run(argv: list[str] | None = None) -> int:
         return asyncio.run(C.chat_info(p, acc, a.handles))
     if a.cmd == "read-sample":
         return asyncio.run(C.read_sample(p, acc, a.groups, a.hours, a.max, strict=a.strict_flood))
+    if a.cmd == "thread":
+        txt = Path(a.links).read_text(encoding="utf-8-sig")
+        links = list(dict.fromkeys(m.group(0) for m in C.LINK_RE.finditer(txt)))
+        print(f"ссылок на сообщения: {len(links)}")
+        return asyncio.run(C.threads(p, acc, links, a.after, strict=a.strict_flood))
     if a.cmd == "search-groups":
         return asyncio.run(C.search_groups(p, acc, a.groups, a.words, a.days, a.limit, strict=a.strict_flood,
                                            day_cap=a.day_cap))

@@ -494,3 +494,49 @@ def test_desktop_identity_reaches_client(tmp_path):
     assert c._init_request.device_model == d.device["device_model"]
     assert A._as_requested(acc, {"desktop": True}).device == d.device
     assert A._as_requested(acc, {}).device == {}
+
+
+# --- 1.12.0: ветка переписки вокруг вопроса ---
+class _M:
+    def __init__(self, id, sender, text, reply=None, action=None):
+        import datetime as _dt
+        self.id, self.sender_id, self.message, self.action = id, sender, text, action
+        self.reply_to = type("R", (), {"reply_to_msg_id": reply})() if reply else None
+        self.date = _dt.datetime(2026, 11, 1, 12, 0) + _dt.timedelta(minutes=id)
+
+
+def test_thread_view_keeps_chain_and_author_drops_others():
+    msgs = [_M(10, 1, "посоветуйте кондиционер, звоните " + "+" + "7 911 " + "123-45-67"), _M(11, 2, "чужой разговор"),
+            _M(12, 3, "мы брали у @klimat_master", reply=10), _M(13, 1, "спасибо, а цена?", reply=12),
+            _M(14, 4, "у нас тоже", reply=13), _M(15, 2, "ответ в чужом", reply=11), None,
+            _M(16, 1, "купили уже"), _M(17, 5, "", reply=10), _M(18, 6, "вступил", action=object())]
+    v = collect.thread_view(10, 1, msgs)
+    assert [x["роль"] for x in v] == ["вопрос", "сосед", "автор", "сосед", "автор"]
+    joined = " ".join(x["текст"] for x in v)
+    assert "чужой" not in joined and "ответ в чужом" not in joined
+    assert "[телефон]" in joined and "[ник]" in joined and "911 123" not in joined
+    assert all("sender" not in k and "id" not in k for x in v for k in x)
+
+
+def test_thread_refuses_chat_outside_allowed(tmp_path, monkeypatch):
+    inst = make_instance(tmp_path)
+    p = P.load(inst)
+    with pytest.raises(P.ProfileError):
+        asyncio.run(collect.threads(p, None, ["https://t.me/not_allowed_chat_x/5"]))
+
+
+def test_link_re_parses_public_and_private():
+    assert collect.LINK_RE.search("https://t.me/sungorod/547494").groups() == ("sungorod", "547494")
+    assert collect.LINK_RE.search("t.me/c/123456/78").groups() == ("123456", "78")
+
+
+def test_thread_view_parents_come_first():
+    parent = _M(5, 9, "отдам корзину для кондиционера")
+    v = collect.thread_view(10, 1, [_M(10, 1, "заберу", reply=5)], parents=[parent])
+    assert [x["роль"] for x in v] == ["до вопроса", "вопрос"] and "корзину" in v[0]["текст"]
+
+
+def test_flat_lists_redacted():
+    assert clean("Пока что нас две квартиры, 70 и 61.") == "Пока что нас две [квартира]."
+    assert "12" not in clean("кв 12, 14 и 16") and "квартира" in clean("в квартире 5 жарко")
+    assert clean("Квартира большая") == "Квартира большая"

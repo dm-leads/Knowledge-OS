@@ -23,7 +23,7 @@ from lead_catcher.profile import Profile, ProfileError, norm_chat, split_window
 from lead_catcher.redact import clean
 from lead_catcher.stops import MAX_WAIT_S, StopSignal, classify, stop
 
-TEXT_FILES = ("выборка-*.jsonl", "поиск-в-группах-*.jsonl")
+TEXT_FILES = ("выборка-*.jsonl", "поиск-в-группах-*.jsonl", "ветки-*.jsonl")
 
 
 def guard_allowed(p: Profile, chats: list[str]) -> list[str]:
@@ -242,6 +242,107 @@ async def search_groups(p: Profile, acc: Account, groups: list[str], words: list
             print(f"сводка поиска (совпадения до удаления повторов): {sf}")
     for (g, w), n in table.items():
         print(f"  @{g} «{w}»: совпадений {raw[(g, w)]}, новых текстов {n}")
+    return _verify(out, written, allow_zero=True)
+
+
+LINK_RE = re.compile(r"t\.me/(?:c/)?([\w\d_]+)/(\d+)")
+
+
+def thread_view(qid: int, q_sender, msgs: list, parents: list | None = None) -> list[dict]:
+    """Ветка вокруг вопроса из окна сообщений: сам вопрос, всё, что написал его автор после, и цепочка ответов
+    (ответ на вопрос, на автора или на ответ в цепочке). Роли — «автор» / «сосед»; кто именно — не пишется: номер
+    отправителя живёт только в памяти этой функции. Чужие разговоры в окне отбрасываются."""
+    chain, out = {qid}, []
+    for m in reversed(parents or []):  # с 1.12.1: на что ответил автор вопроса — от дальнего к ближнему
+        text = clean(m.message or "")
+        if text and getattr(m, "action", None) is None:
+            mine = q_sender is not None and getattr(m, "sender_id", None) == q_sender
+            out.append({"роль": "автор до вопроса" if mine else "до вопроса", "ответ_на_цепочку": False,
+                        "дата": m.date.strftime("%d.%m.%Y %H:%M"), "текст": text[:800]})
+    for m in sorted((m for m in msgs if m is not None), key=lambda m: m.id):
+        if getattr(m, "action", None) is not None or m.id < qid:
+            continue
+        rt = getattr(getattr(m, "reply_to", None), "reply_to_msg_id", None)
+        mine = q_sender is not None and getattr(m, "sender_id", None) == q_sender
+        if m.id == qid or mine or rt in chain:
+            chain.add(m.id)
+            text = clean(m.message or "")
+            if text:
+                out.append({"роль": "вопрос" if m.id == qid else ("автор" if mine else "сосед"),
+                            "ответ_на_цепочку": rt in chain if m.id != qid else False,
+                            "дата": m.date.strftime("%d.%m.%Y %H:%M"), "текст": text[:800]})
+    return out
+
+
+async def threads(p: Profile, acc: Account, links: list[str], after: int = 99, strict: bool = False) -> int:
+    """Ветка переписки вокруг найденных вопросов (с 1.12.0): по ссылке t.me/<чат>/<номер> — один запрос окна
+    сообщений [номер … номер+after]; в выборку — вопрос, дальнейшие сообщения его автора и цепочка ответов (роли без
+    имён). Только разрешённые чаты, обезличивание, дневной потолок (одна ветка — одна строка), стоп-сигналы — как у
+    поиска. Нужна, чтобы модель видела, чем закончилось обсуждение: купил, выбрал мастера, вопрос открыт."""
+    pairs = []
+    for s in links:
+        m = LINK_RE.search(s)
+        if not m:
+            raise ProfileError(f"не ссылка на сообщение: {s!r}")
+        pairs.append((norm_chat(m.group(1)), int(m.group(2))))
+    guard_allowed(p, sorted({g for g, _ in pairs}))
+    after = max(1, min(after, 190))
+    d = out_dir(p)
+    left = day_left(p, d)
+    if left <= 0:
+        print(f"дневной потолок {p.messages_per_day} выбран — следующая порция завтра")
+        return 0
+    out = new_file(d, "ветки", ".jsonl")
+    written = 0
+    c = await _connected(acc)
+    try:
+        with out.open("w", encoding="utf-8") as f:
+            for g, mid in pairs:
+                if written >= left:
+                    print(f"дневной потолок: осталось {left}, дальше не читаю")
+                    break
+                try:
+                    msgs = await c.get_messages(g, ids=list(range(mid, mid + after + 1)))
+                except StopSignal:
+                    raise
+                except Exception as e:
+                    await handle(p, acc, e, strict=strict)
+                    print(f"@{g}/{mid}: прервано — {type(e).__name__}")
+                    await pause(p, 1.5)
+                    continue
+                q = next((m for m in msgs if m is not None and m.id == mid), None)
+                if q is None:
+                    print(f"@{g}/{mid}: вопрос удалён или недоступен")
+                    await pause(p, 1.5)
+                    continue
+                parents, cur = [], q
+                for _ in range(3):  # сообщение, на которое ответил автор, и выше — до трёх шагов
+                    pid = getattr(getattr(cur, "reply_to", None), "reply_to_msg_id", None)
+                    if not pid or pid >= mid:
+                        break
+                    try:
+                        cur = await c.get_messages(g, ids=pid)
+                    except StopSignal:
+                        raise
+                    except Exception as e:
+                        await handle(p, acc, e, strict=strict)
+                        break
+                    if cur is None:
+                        break
+                    parents.append(cur)
+                    await pause(p, 1)
+                view = thread_view(mid, getattr(q, "sender_id", None), msgs, parents)
+                lines = [f"[{x['роль']} {x['дата']}] {x['текст']}" for x in view]
+                f.write(json.dumps({"id": f"{g}/{mid}", "state": "\n".join(lines)[:4000], "группа": "@" + g,
+                                    "дата": q.date.strftime("%d.%m.%Y"), "сообщений_в_ветке": len(view),
+                                    "ответов_автора": sum(x["роль"] == "автор" for x in view),
+                                    "ответов_соседей": sum(x["роль"] == "сосед" for x in view),
+                                    "до_вопроса": sum(x["роль"].endswith("до вопроса") for x in view),
+                                    "ссылка": f"https://t.me/{g}/{mid}"}, ensure_ascii=False) + "\n")
+                written += 1
+                await pause(p, 1.5)
+    finally:
+        await c.disconnect()
     return _verify(out, written, allow_zero=True)
 
 
