@@ -472,6 +472,8 @@ async def inbox(p: Profile, acc: Account) -> int:
     for r in jr:
         first.setdefault(r["адрес"], r)
     ours = {(r["адрес"], int(r.get("наше") or 0)) for r in jr}
+    ours |= {(r.get("адрес"), int(r.get("наше") or 0)) for r in _jsonl(d / "журнал-ответов.jsonl")  # contact-reply
+             if r.get("наше")}
     targets: list[tuple[str, dict | None]] = list(first.items())
     targets += [(h, None) for h in allowlist(d) if h not in first]
     af = d / "ответы.jsonl"

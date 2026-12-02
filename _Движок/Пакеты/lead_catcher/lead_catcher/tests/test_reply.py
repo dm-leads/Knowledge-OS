@@ -134,6 +134,8 @@ def test_send_only_to_who_answered_once_per_incoming(env, monkeypatch):
     j = [x for x in K._jsonl(d / R.JOURNAL) if x["исход"] == "отправлено"]
     assert len(j) == 1 and j[0]["текст_хэш"] == R.text_hash("Около 5 тысяч.") and j[0]["ответ_на"] == 6
     assert not (d / "журнал-отправок.jsonl").exists()          # журнал первых касаний не тронут
+    assert asyncio.run(K.inbox(p, A.resolve(p, 1))) == 0       # ответ ловца — не «ручной»
+    assert not [x for x in K._jsonl(d / "ручные-отправки.jsonl") if x["адрес"] == "adm_a" and x["id"] == j[0]["наше"]]
     q2 = _q(tmp, [_row("@adm_a", "Повтор")])                   # следующий прогон: ждём нового входящего
     assert _go(p, q2, send=True, now=NOON + dt.timedelta(hours=2)) == 0
     assert len(sent) == 1 and "уже ответили" in R.read_rows(q2)[0]["ошибка"]
