@@ -270,3 +270,15 @@ def test_profile_limits_validated(env):
     _enable(inst)
     with pytest.raises(P.ProfileError, match="per_hour"):
         _reply_on(inst, "    per_hour: 50\n")
+
+
+def test_fresh_stop_holds_new_contacts_not_replies(env, monkeypatch):
+    """С 1.10.1: суточная пауза после стопа номера держит только contact-send; ответ тому, кто пишет сам, уходит."""
+    tmp, inst = env
+    _enable(inst)
+    p = _reply_on(inst)
+    _allow(p, ALLOW)
+    stops.record(p, 1, "PeerFlood — Telegram ограничил аккаунт")
+    sent: list = []
+    monkeypatch.setattr(collect, "client", lambda acc: _client(ENT, _dialogs(), sent))
+    assert _go(p, _q(tmp, [_row("@adm_a", "Около 5 тысяч.")]), send=True) == 0 and len(sent) == 1
