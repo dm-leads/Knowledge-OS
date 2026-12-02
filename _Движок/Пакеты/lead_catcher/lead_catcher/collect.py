@@ -346,9 +346,32 @@ async def threads(p: Profile, acc: Account, links: list[str], after: int = 99, s
     return _verify(out, written, allow_zero=True)
 
 
+def liveness(messages, now: dt.datetime) -> tuple[int, str, int]:
+    """Живость по последним сообщениям группы: (сообщений за 7 дней, дата последнего, уникальных авторов за 7 дней).
+
+    С 1.13.0. Автор — отправитель обычного сообщения (служебные «вступил/вышел» не считаются; сообщение без
+    отправителя — анонимный админ — тоже). Идентификаторы живут только внутри функции: наружу — одно число,
+    тексты не читаются."""
+    dates = [m.date for m in messages if getattr(m, "date", None)]
+    week = [m for m in messages if getattr(m, "date", None) and (now - m.date).days < 7]
+    senders = set()
+    for m in week:
+        if getattr(m, "action", None) is not None:   # MessageService
+            continue
+        fid = getattr(m, "from_id", None)
+        if fid is None:
+            continue
+        senders.add((type(fid).__name__, getattr(fid, "user_id", None) or getattr(fid, "channel_id", None)
+                     or getattr(fid, "chat_id", None)))
+    n_auth = len(senders)
+    senders.clear()
+    return len(week), (max(dates).strftime("%d.%m.%Y") if dates else ""), n_auth
+
+
 async def find_chats(p: Profile, acc: Account, words: list[str], strict: bool = False) -> int:
     """Карта открытых групп по словам или по списку @адресов: название, адрес, число участников и живость (даты
-    последних 100 сообщений). Тексты, имена и ники не сохраняются. В allowed_chats не пишет — решение человека."""
+    последних 100 сообщений, с 1.13.0 — и число уникальных авторов за 7 дней). Тексты, имена, ники и id не
+    сохраняются. В allowed_chats не пишет — решение человека."""
     from telethon import functions, types
 
     handles = [w for w in words if w.startswith("@")]
@@ -433,15 +456,17 @@ async def find_chats(p: Profile, acc: Account, words: list[str], strict: bool = 
                 hist = await call(functions.messages.GetHistoryRequest(
                     peer=row["_e"], offset_id=0, offset_date=None, add_offset=0, limit=100, max_id=0, min_id=0,
                     hash=0))
-                dates = [m.date for m in hist.messages if getattr(m, "date", None)]
-                del hist  # тексты и авторы дальше не идут
-                row["сообщений за 7 дней"] = sum(1 for x in dates if (now - x).days < 7)
-                row["последнее сообщение"] = max(dates).strftime("%d.%m.%Y") if dates else ""
+                n7, last, authors7 = liveness(hist.messages, now)
+                del hist  # тексты и авторы дальше не идут: из истории — только даты и число авторов
+                row["сообщений за 7 дней"] = n7
+                row["авторов за 7 дней"] = authors7
+                row["последнее сообщение"] = last
                 row["читается без вступления"] = "да"
             except StopSignal:
                 raise
             except Exception as e:
                 row["сообщений за 7 дней"] = ""
+                row["авторов за 7 дней"] = ""
                 row["последнее сообщение"] = ""
                 row["читается без вступления"] = f"нет: {type(e).__name__}"
             await pause(p)
@@ -452,7 +477,7 @@ async def find_chats(p: Profile, acc: Account, words: list[str], strict: bool = 
         print("групп не найдено — карта не записана; смените слова")
         return 1
     out = new_file(out_dir(p), "карта чатов", ".csv")
-    cols = ["группа", "адрес", "участников", "сообщений за 7 дней", "последнее сообщение",
+    cols = ["группа", "адрес", "участников", "сообщений за 7 дней", "авторов за 7 дней", "последнее сообщение",
             "читается без вступления", "найдена по"]
     rows = sorted(found.values(), key=lambda r: -(r.get("сообщений за 7 дней") or 0))
     with out.open("w", encoding="utf-8-sig", newline="") as f:

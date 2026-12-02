@@ -322,6 +322,26 @@ def test_search_raw_matches_count_duplicates_and_day_cap(tmp_path, monkeypatch):
     assert rows["@a"]["совпадений"] == "2" and rows["@b"]["совпадений"] == "1" and rows["@b"]["новых_текстов_в_выборку"] == "0"
 
 
+def test_liveness_counts_unique_authors_only():
+    """1.13.0: find-chats считает уникальных авторов за 7 дней — служебные и без отправителя не в счёт, наружу число."""
+    import datetime as dt
+    from types import SimpleNamespace as NS
+
+    now = dt.datetime(2026, 12, 3, 9, 0, tzinfo=dt.timezone.utc)
+    u = lambda i: NS(user_id=i)  # noqa: E731
+    msgs = [
+        NS(date=now - dt.timedelta(hours=1), from_id=u(1), action=None, message="текст"),
+        NS(date=now - dt.timedelta(hours=2), from_id=u(1), action=None, message="текст"),
+        NS(date=now - dt.timedelta(days=2), from_id=u(2), action=None, message="текст"),
+        NS(date=now - dt.timedelta(days=3), from_id=u(3), action="join", message=""),   # служебное
+        NS(date=now - dt.timedelta(days=4), from_id=None, action=None, message="текст"),  # анонимный админ
+        NS(date=now - dt.timedelta(days=9), from_id=u(4), action=None, message="текст"),  # старше недели
+    ]
+    n7, last, authors = collect.liveness(msgs, now)
+    assert (n7, last, authors) == (5, "03.12.2026", 2)
+    assert collect.liveness([], now) == (0, "", 0)
+
+
 def test_find_chats_resolve_cap_and_gap(tmp_path, monkeypatch, capsys):
     """1.11.3: @адресов за прогон не больше pace.resolve_max_per_run; между прогонами пауза resolve_min_gap_min."""
     import datetime as dt
