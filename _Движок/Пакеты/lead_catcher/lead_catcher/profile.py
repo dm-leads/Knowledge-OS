@@ -91,23 +91,23 @@ class Reply:
     """Ответы в начатых диалогах (contact-reply, дополнение ADR-0010 от 02.12.2026). Отправка — только при
     contact.reply.enabled: true; сухой прогон работает и без него, с этими же пределами."""
     enabled: bool = False
-    per_day: int = 20             # наших сообщений в сутки (ответы ловца + ручные), местные сутки
-    per_hour: int = 6             # то же за последние 60 минут
-    interval_s: tuple[int, int] = (90, 240)
+    per_day: int = 100            # ответов ловца в сутки (ручные не входят), местные сутки — решение 02.12.2026
+    per_hour: int = 20            # то же за последние 60 минут
+    interval_s: tuple[int, int] = (30, 90)
     max_chars: int = 900
 
 
 def _reply(d: dict | None, max_chars: int) -> Reply:
     d = d or {}
-    iv = d.get("interval_s", [90, 240])
-    r = Reply(bool(d.get("enabled", False)), int(d.get("per_day", 20)), int(d.get("per_hour", 6)),
+    iv = d.get("interval_s", [30, 90])
+    r = Reply(bool(d.get("enabled", False)), int(d.get("per_day", 100)), int(d.get("per_hour", 20)),
               (int(iv[0]), int(iv[1])), int(d.get("max_chars", min(900, max_chars))))
-    if not (1 <= r.per_day <= 50):
-        raise ProfileError("contact.reply.per_day — от 1 до 50")
-    if not (1 <= r.per_hour <= min(20, r.per_day)):
-        raise ProfileError("contact.reply.per_hour — от 1 до 20 и не больше per_day")
-    if not (60 <= r.interval_s[0] <= r.interval_s[1]):
-        raise ProfileError("contact.reply.interval_s — [от, до] секунд, от не меньше 60")
+    if not (1 <= r.per_day <= 200):
+        raise ProfileError("contact.reply.per_day — от 1 до 200")
+    if not (1 <= r.per_hour <= min(40, r.per_day)):
+        raise ProfileError("contact.reply.per_hour — от 1 до 40 и не больше per_day")
+    if not (30 <= r.interval_s[0] <= r.interval_s[1]):
+        raise ProfileError("contact.reply.interval_s — [от, до] секунд, от не меньше 30")
     if not (50 <= r.max_chars <= min(900, max_chars)):
         raise ProfileError("contact.reply.max_chars — от 50 до 900 и не больше contact.max_chars")
     return r

@@ -14,8 +14,13 @@
 - свой стоп-кран `стоп-ответы.flag` (contact-reply-stop / contact-reply-resume); стоп-кран новых адресатов
   ответы не держит. Любой стоп-сигнал Telegram — PeerFlood, бан, и в ответах любое ожидание FloodWait — стоп
   прогона, запись в stops.jsonl и оба стоп-крана; свежий стоп номера (24 ч) — отправка не начинается;
-- лимиты: наших сообщений в сутки и в час (ответы ловца плюс ручные сообщения человека из ручные-отправки.jsonl),
-  случайная пауза между отправками, окно часов contact.window;
+- утверждение «по правилу агента» («утвердил» начинается с «агент», с 1.10.0): агент отвечает сам, без поштучного
+  «да», но код пропускает только текст без слов обязательства (берём, оплата, счёт, договорились, согласны,
+  бронируем, erid, маркировка…), без ссылок и сумм, до 300 знаков, заканчивающийся вопросом — или утверждённый
+  шаблон фактов о компании (строка «агенту: да» в заголовке). Не прошёл — статус «нужен Дмитрий», не отправляется;
+- уже отправленный в диалог текст (вручную или ловцом) повторно не уходит;
+- лимиты: ответов ловца в сутки и в час (ручные сообщения человека в лимит не входят, только в журнал и в правило
+  «одно на одно»), случайная пауза между отправками, окно часов contact.window;
 - после отправки сообщение читается обратно из диалога; журнал — журнал-ответов.jsonl (хэш текста, id сообщения,
   id входящего), журнал первых касаний не трогается; итог строки — в CSV очереди (статус, время, ошибка).
 """
@@ -26,6 +31,7 @@ import csv
 import datetime as dt
 import hashlib
 import random
+import re
 from pathlib import Path
 
 from lead_catcher.accounts import Account
@@ -35,10 +41,40 @@ from lead_catcher.outreach import NOT_DELIVERED, fresh_stop
 from lead_catcher.profile import Profile, ProfileError
 from lead_catcher.stops import classify
 
-SEND, DRAFT, SENT, REFUSED = "отправить", "черновик", "отправлено", "отказ"
+SEND, DRAFT, SENT, REFUSED, OWNER = "отправить", "черновик", "отправлено", "отказ", "нужен Дмитрий"
 COLUMNS = ["адресат", "шаблон", "текст", "хэш", "ссылки", "статус", "утвердил", "время", "ошибка"]
 JOURNAL = "журнал-ответов.jsonl"
 TEMPLATE_DIR = "ответы"
+
+# Утверждение «по правилу агента» (решение владельца 02.12.2026): агент сам отвечает в начатых диалогах уточняющим
+# вопросом или фактами о компании, без обязательств. Текст проверяет код; не прошёл — статус «нужен Дмитрий».
+AGENT_PREFIX = "агент"
+AGENT_MAX_CHARS = 300
+COMMIT_RX = re.compile(
+    r"бер[её]м|возьм[её]м|оплат|\bсч[её]т|договорил|соглас|брониру|забронир|куп(им|лю)|закаж|закаже|erid|маркир|"
+    r"предоплат|переведу|переведём|переведем|подпиш|договор\b", re.I)
+SUM_RX = re.compile(r"₽|\d[\d\s.,]*\s*(руб|р\.|р\b|тыс|к\b|k\b)|\bруб", re.I)
+
+
+def is_agent(approver: str) -> bool:
+    return (approver or "").strip().lower().startswith(AGENT_PREFIX)
+
+
+def agent_problem(text: str, facts_template: bool) -> str | None:
+    """Почему текст нельзя отправить по правилу агента (None — можно)."""
+    t = (text or "").strip()
+    m = COMMIT_RX.search(t)
+    if m:
+        return f"слово обязательства или решения «{m.group(0)}»"
+    if LINK_RX.search(t):
+        return "ссылка в тексте"
+    if SUM_RX.search(t):
+        return "сумма в тексте"
+    if len(t) > AGENT_MAX_CHARS:
+        return f"длиннее {AGENT_MAX_CHARS} знаков ({len(t)})"
+    if not facts_template and not t.endswith("?"):
+        return "не заканчивается вопросом и не шаблон фактов о компании"
+    return None
 
 
 def text_hash(text: str) -> str:
@@ -60,20 +96,27 @@ def clear_reply_stop(p: Profile) -> str:
     return "стоп-кран ответов снят"
 
 
-def load_reply_template(p: Profile, name: str) -> tuple[str | None, str, bool]:
-    """(текст, причина отказа, утверждён ли) — шаблон ответа из <templates>/ответы/<имя>.txt; полей нет."""
+AGENT_MARK_RX = re.compile(r"^агенту:\s*да\b", re.I)
+
+
+def load_reply_template(p: Profile, name: str) -> tuple[str | None, str, bool, bool]:
+    """(текст, причина отказа, утверждён ли, разрешён ли агенту) — шаблон ответа из <templates>/ответы/<имя>.txt.
+    Заголовок: первая строка «утверждено: ГГГГ-ММ-ДД, кто»; строка «агенту: да» — шаблон фактов о компании, агент
+    отправляет его без поштучного утверждения. Полей нет."""
     tdir = (cfg(p).templates / TEMPLATE_DIR).resolve()
     f = (tdir / f"{name.strip()}.txt").resolve()
     if tdir not in f.parents or not f.is_file():
-        return None, f"нет шаблона ответа {name!r} в {tdir}", False
+        return None, f"нет шаблона ответа {name!r} в {tdir}", False, False
     raw = f.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
     head, sep, body = raw.partition("\n---\n")
     if not sep:
-        return None, f"шаблон ответа {name!r}: нет строки «---» после заголовка", False
+        return None, f"шаблон ответа {name!r}: нет строки «---» после заголовка", False, False
     if "{" in body:
-        return None, f"шаблон ответа {name!r}: подстановок нет — уберите {{…}}", False
-    ok = bool(APPROVED_RX.match(head.strip().splitlines()[0] if head.strip() else ""))
-    return body.strip(), "" if ok else f"шаблон ответа {name!r} не утверждён", ok
+        return None, f"шаблон ответа {name!r}: подстановок нет — уберите {{…}}", False, False
+    lines = head.strip().splitlines()
+    ok = bool(APPROVED_RX.match(lines[0] if lines else ""))
+    agent = ok and any(AGENT_MARK_RX.match(x.strip()) for x in lines[1:])
+    return body.strip(), "" if ok else f"шаблон ответа {name!r} не утверждён", ok, agent
 
 
 def read_rows(f: Path) -> list[dict]:
@@ -94,10 +137,10 @@ def write_rows(f: Path, rows: list[dict]) -> None:
 
 
 def outgoing_counts(d: Path, account: int, o, now: dt.datetime) -> tuple[int, int]:
-    """Наших сообщений за местные сутки и за последний час: ответы ловца плюс ручные сообщения человека."""
+    """Ответов ловца за местные сутки и за последний час. Ручные сообщения человека в лимит не входят (решение
+    владельца 02.12.2026) — только в журнал ручных отправок и в правило «одно наше на одно входящее»."""
     times = [r.get("время", "") for r in _jsonl(d / JOURNAL)
              if r.get("исход") == SENT and str(r.get("аккаунт")) == str(account)]
-    times += [r.get("дата", "") for r in _jsonl(d / "ручные-отправки.jsonl")]
     day = local_now(o, now).date()
     n_day = n_hour = 0
     for t in times:
@@ -200,23 +243,33 @@ async def reply(p: Profile, acc: Account, queue: Path, send: bool = False, now_f
             if h in this_run:
                 done(REFUSED, "этому адресату в этом прогоне уже ответили — одно сообщение на одно входящее")
                 continue
+            approver = r.get("утвердил", "").strip()
+            facts = False
             if tpl:
-                text, why, approved = load_reply_template(p, tpl)
+                text, why, approved, facts = load_reply_template(p, tpl)
                 if text is None or (send and not approved):
                     done(REFUSED, why)
+                    continue
+                if send and not facts and not approver:
+                    done(OWNER, f"шаблон {tpl!r} не разрешён агенту («агенту: да») — нужен человек")
                     continue
             else:
                 text, approved = r.get("текст", ""), True
                 if text_hash(text) != r.get("хэш", "").strip().lower():
                     done(REFUSED, "текст не совпадает с утверждённым (хэш) — пересчитать хэш и утвердить заново")
                     continue
-                if send and not r.get("утвердил", "").strip():
+                if send and not approver:
                     done(REFUSED, "не указано, кто утвердил")
                     continue
             t = (text or "").strip()
             if not t:
                 done(REFUSED, "пустой текст")
                 continue
+            if is_agent(approver) or (tpl and facts and not approver):
+                prob = agent_problem(t, facts_template=bool(tpl and facts))
+                if prob:
+                    done(OWNER, f"по правилу агента нельзя: {prob}", t)
+                    continue
             if len(t) > r_cfg.max_chars:
                 done(REFUSED, f"длиннее {r_cfg.max_chars} знаков ({len(t)})", t)
                 continue
@@ -264,6 +317,9 @@ async def reply(p: Profile, acc: Account, queue: Path, send: bool = False, now_f
                 continue
             if last_out > last_in:
                 done(REFUSED, "на последнее входящее уже ответили — ждём нового сообщения", t)
+                continue
+            if any(m.out and (m.message or "").strip() == t for m in msgs):
+                done(REFUSED, "этот текст уже отправлен в диалог (вручную или ловцом) — повтор не нужен", t)
                 continue
             if not send:
                 waits = [w for w, cond in (("утверждения шаблона", not approved),

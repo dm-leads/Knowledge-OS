@@ -164,18 +164,21 @@ def test_approved_reply_template_goes_without_row_approval(env, monkeypatch):
     _allow(p, ALLOW)
     tdir = inst / "templates" / "ответы"
     tdir.mkdir(parents=True)
-    (tdir / "что-рекламируем.txt").write_text("утверждено: 2026-12-02, Пётр\n---\nБризеры для квартир.\n",
+    (tdir / "что-рекламируем.txt").write_text("утверждено: 2026-12-02, Пётр\nагенту: да\n---\nБризеры для квартир.\n",
                                               encoding="utf-8")
+    (tdir / "без-метки.txt").write_text("утверждено: 2026-12-02, Пётр\n---\nЕщё факт.\n", encoding="utf-8")
     (tdir / "оплата.txt").write_text("черновик: ждёт утверждения\n---\nКак оплатить?\n", encoding="utf-8")
     sent: list = []
     dialogs = _dialogs()
     monkeypatch.setattr(collect, "client", lambda acc: _client(ENT, dialogs, sent))
     q = _q(tmp, [{"адресат": "@bot_x", "шаблон": "что-рекламируем", "статус": "отправить"},
-                 {"адресат": "@adm_a", "шаблон": "оплата", "статус": "отправить"}])
+                 {"адресат": "@adm_a", "шаблон": "оплата", "статус": "отправить"},
+                 {"адресат": "@adm_a", "шаблон": "без-метки", "статус": "отправить"}])
     assert _go(p, q, send=True) == 0
     rows = R.read_rows(q)
     assert sent == [(14, "Бризеры для квартир.")] and rows[0]["статус"] == "отправлено"
     assert "не утверждён" in rows[1]["ошибка"]
+    assert rows[2]["статус"] == R.OWNER and "агенту" in rows[2]["ошибка"]
 
 
 def test_own_stop_flag_and_new_contacts_flag(env, monkeypatch):
@@ -207,23 +210,63 @@ def test_any_flood_stops_everything(env, monkeypatch, exc):
     assert A.last_stop(p, 1) is not None
 
 
-def test_limits_count_manual_messages(env, monkeypatch):
+def test_limits_count_replies_not_manual(env, monkeypatch):
     tmp, inst = env
     _enable(inst)
     p = _reply_on(inst, "    per_hour: 1\n")
     d = _allow(p, ALLOW)
-    K._append(d / "ручные-отправки.jsonl", {"адрес": "adm_c", "id": 7, "дата": (NOON - dt.timedelta(minutes=10))
-                                            .isoformat(), "текст": "вручную"})
+    ago = (NOON - dt.timedelta(minutes=10)).isoformat()
+    K._append(d / "ручные-отправки.jsonl", {"адрес": "adm_c", "id": 7, "дата": ago, "текст": "вручную"})
     sent: list = []
     monkeypatch.setattr(collect, "client", lambda acc: _client(ENT, _dialogs(), sent))
     q = _q(tmp, [_row("@adm_a", "Около 5 тысяч.")])
+    assert _go(p, q, send=True) == 0 and len(sent) == 1        # ручные в лимит ответов не входят
+    q2 = _q(tmp, [_row("@bot_x", "Бризеры")])
+    assert _go(p, q2, send=True) == 0
+    r = R.read_rows(q2)[0]
+    assert len(sent) == 1 and r["статус"] == "отправить" and "лимит в час 1" in r["ошибка"]
+
+
+@pytest.mark.parametrize("text,why", [
+    ("Берём 10 групп?", "обязательства"), ("Пришлите счёт?", "обязательства"), ("Можно с erid?", "обязательства"),
+    ("Сколько стоит 1 000 ₽ пакет?", "сумма"), ("Смотрите t.me/x?", "ссылка"), ("Спасибо, понятно.", "вопросом"),
+    ("Сколько участников? " * 20, "длиннее")])
+def test_agent_rule_text_check(text, why):
+    assert why in (R.agent_problem(text, facts_template=False) or "")
+
+
+def test_agent_rule_sends_questions_and_calls_owner(env, monkeypatch):
+    tmp, inst = env
+    _enable(inst)
+    p = _reply_on(inst)
+    _allow(p, ALLOW)
+    sent: list = []
+    monkeypatch.setattr(collect, "client", lambda acc: _client(ENT, _dialogs(), sent))
+    agent = "агент по правилу 02.12"
+    q = _q(tmp, [_row("@bot_x", "Оплатим по счёту?", who=agent),
+                 _row("@adm_a", "Сколько в каждом чате участников?", who=agent)])
     assert _go(p, q, send=True) == 0
-    r = R.read_rows(q)[0]
-    assert sent == [] and r["статус"] == "отправить" and "лимит в час 1" in r["ошибка"]
+    rows = R.read_rows(q)
+    assert rows[0]["статус"] == R.OWNER and "обязательства" in rows[0]["ошибка"]
+    assert rows[1]["статус"] == "отправлено" and sent == [(11, "Сколько в каждом чате участников?")]
+
+
+def test_text_already_sent_by_hand_is_not_repeated(env, monkeypatch):
+    tmp, inst = env
+    _enable(inst)
+    p = _reply_on(inst)
+    _allow(p, ALLOW)
+    sent: list = []
+    dialogs = _dialogs()
+    dialogs[11] = [_Msg(5, "Сколько участников?", out=True), _Msg(6, "Около 5 тысяч")]
+    monkeypatch.setattr(collect, "client", lambda acc: _client(ENT, dialogs, sent))
+    q = _q(tmp, [_row("@adm_a", "Сколько участников?")])
+    assert _go(p, q, send=True) == 0
+    assert sent == [] and "уже отправлен" in R.read_rows(q)[0]["ошибка"]
 
 
 def test_profile_limits_validated(env):
     tmp, inst = env
     _enable(inst)
     with pytest.raises(P.ProfileError, match="per_hour"):
-        _reply_on(inst, "    per_hour: 30\n")
+        _reply_on(inst, "    per_hour: 50\n")
