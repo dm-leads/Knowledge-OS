@@ -132,14 +132,18 @@ async def reply(p: Profile, acc: Account, queue: Path, send: bool = False, now_f
         return 2
     d = contact_dir(p)
     now_fn = now_fn or (lambda: dt.datetime.now(dt.timezone.utc))
+    blocks = []
     if reply_flag(d).exists():
-        print(f"ОТКАЗ: включён стоп-кран ответов ({reply_flag(d).read_text(encoding='utf-8').strip()}). "
-              "Снять — contact-reply-resume (решение человека).")
-        return 2
+        blocks.append(f"включён стоп-кран ответов ({reply_flag(d).read_text(encoding='utf-8').strip()}); "
+                      "снять — contact-reply-resume (решение человека)")
     st = fresh_stop(p, acc.number)
     if st:
-        print(f"ОТКАЗ: у номера {acc.number} стоп {st.get('time')}: {st.get('kind')} — отправку не начинаю.")
+        blocks.append(f"у номера {acc.number} свежий стоп {st.get('time')}: {st.get('kind')}")
+    if blocks and send:
+        print("ОТКАЗ: " + "; ".join(blocks) + " — отправку не начинаю.")
         return 2
+    for b in blocks:     # сухой прогон только читает: показать, что отправка сейчас была бы отказана
+        print(f"ВНИМАНИЕ: {b} — отправка сейчас была бы отказана; сухой прогон продолжается.")
     rows = read_rows(queue)
     take = (SEND,) if send else (SEND, DRAFT)
     todo = [i for i, r in enumerate(rows) if r.get("статус", "").lower() in take]

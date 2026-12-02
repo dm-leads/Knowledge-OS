@@ -190,6 +190,7 @@ def test_own_stop_flag_and_new_contacts_flag(env, monkeypatch):
     assert _go(p, _q(tmp, [_row("@adm_a", "Около 5 тысяч.")]), send=True) == 0 and len(sent) == 1
     R.set_reply_stop(p, "пауза")
     assert _go(p, _q(tmp, [_row("@bot_x", "Бризеры")]), send=True) == 2 and len(sent) == 1
+    assert _go(p, _q(tmp, [_row("@bot_x", "Бризеры")]), send=False) == 0 and len(sent) == 1   # сухой — читает
     assert "снят" in R.clear_reply_stop(p) and K.stop_flag(d).exists()
 
 
