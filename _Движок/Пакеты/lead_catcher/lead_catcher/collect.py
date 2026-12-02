@@ -245,7 +245,7 @@ async def search_groups(p: Profile, acc: Account, groups: list[str], words: list
     return _verify(out, written, allow_zero=True)
 
 
-async def find_chats(p: Profile, acc: Account, words: list[str]) -> int:
+async def find_chats(p: Profile, acc: Account, words: list[str], strict: bool = False) -> int:
     """Карта открытых групп по словам или по списку @адресов: название, адрес, число участников и живость (даты
     последних 100 сообщений). Тексты, имена и ники не сохраняются. В allowed_chats не пишет — решение человека."""
     from telethon import functions, types
@@ -258,7 +258,7 @@ async def find_chats(p: Profile, acc: Account, words: list[str]) -> int:
             try:
                 return await c(req)
             except Exception as e:
-                await handle(p, acc, e)  # стоп поднимет; короткое ожидание выждет — тогда повтор
+                await handle(p, acc, e, strict=strict)  # стоп поднимет; короткое ожидание выждет — тогда повтор
                 from telethon.errors import FloodWaitError
                 if not isinstance(e, FloodWaitError):
                     raise

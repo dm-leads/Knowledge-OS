@@ -75,6 +75,7 @@ def _parser() -> argparse.ArgumentParser:
     u.add_argument("n", type=int)
     fc = sub.add_parser("find-chats")
     fc.add_argument("words", nargs="+")
+    fc.add_argument("--strict-flood", action="store_true", help="любой FloodWait — стоп прогона")
     ci = sub.add_parser("chat-info")
     ci.add_argument("handles", nargs="+")
     rs = sub.add_parser("read-sample")
@@ -248,7 +249,7 @@ def _run(argv: list[str] | None = None) -> int:
     acc = A.resolve(p, None)
     print(f"аккаунт №{acc.number}; сеть: {acc.net_label}")
     if a.cmd == "find-chats":
-        return asyncio.run(C.find_chats(p, acc, a.words))
+        return asyncio.run(C.find_chats(p, acc, a.words, strict=a.strict_flood))
     if a.cmd == "chat-info":
         return asyncio.run(C.chat_info(p, acc, a.handles))
     if a.cmd == "read-sample":
