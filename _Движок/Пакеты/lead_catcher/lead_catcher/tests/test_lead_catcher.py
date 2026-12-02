@@ -322,6 +322,29 @@ def test_search_raw_matches_count_duplicates_and_day_cap(tmp_path, monkeypatch):
     assert rows["@a"]["совпадений"] == "2" and rows["@b"]["совпадений"] == "1" and rows["@b"]["новых_текстов_в_выборку"] == "0"
 
 
+def test_find_chats_resolve_cap_and_gap(tmp_path, monkeypatch, capsys):
+    """1.11.3: @адресов за прогон не больше pace.resolve_max_per_run; между прогонами пауза resolve_min_gap_min."""
+    import datetime as dt
+    import json as _json
+
+    inst = make_instance(tmp_path)
+    p = P.load(inst)
+    many = [f"@chat{i}" for i in range(p.resolve_max_per_run + 1)]
+    assert asyncio.run(collect.find_chats(p, A.resolve(p, 1), many)) == 2
+    assert "не больше 40" in capsys.readouterr().out
+    p.data_dir.mkdir(parents=True, exist_ok=True)
+    (p.data_dir / "resolve-runs.jsonl").write_text(_json.dumps(
+        {"time": (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=5)).isoformat(), "account": 1,
+         "handles": 40}) + "\n", encoding="utf-8")
+    assert asyncio.run(collect.find_chats(p, A.resolve(p, 1), ["@a"])) == 2
+    assert "пауза 30 мин" in capsys.readouterr().out
+    f = inst / "profile.yaml"
+    with pytest.raises(P.ProfileError, match="resolve_max_per_run"):
+        f.write_text(f.read_text(encoding="utf-8").replace("pace:", "pace:\n  resolve_max_per_run: 100", 1),
+                     encoding="utf-8")
+        P.load(inst)
+
+
 def test_search_counts_in_day_cap(tmp_path, monkeypatch):
     inst = make_instance(tmp_path)
     f = inst / "profile.yaml"

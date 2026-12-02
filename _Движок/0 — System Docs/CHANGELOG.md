@@ -14,6 +14,12 @@ tags:
 
 # CHANGELOG — Knowledge-OS
 
+## 2026-12-02 — `lead_catcher` 1.11.3: потолок @адресов за прогон и пауза между прогонами `find-chats`
+- `pace.resolve_max_per_run` (по умолчанию 40, до 60) — больше @адресов за прогон код не берёт;
+  `pace.resolve_min_gap_min` (30, не меньше 10) — пауза от конца прошлого прогона по @адресам на том же номере
+  (`data/resolve-runs.jsonl`). Повод: 02.12.2026 Telegram выставил номеру ожидание 6 657 с после 121 поиска группы
+  по адресу подряд. Тест `test_find_chats_resolve_cap_and_gap`, всего 75.
+
 ## 2026-12-02 — `lead_catcher` 1.11.2: `find-chats --strict-flood`
 - Любой FloodWait при карте групп — стоп прогона со стоп-записью (как у read-sample и search-groups). Повод: замер
   ~250 групп по спискам админов 02.12, владелец просил стоп на любом FloodWait.

@@ -250,8 +250,32 @@ async def find_chats(p: Profile, acc: Account, words: list[str], strict: bool = 
     последних 100 сообщений). Тексты, имена и ники не сохраняются. В allowed_chats не пишет — решение человека."""
     from telethon import functions, types
 
+    handles = [w for w in words if w.startswith("@")]
+    if len(handles) > p.resolve_max_per_run:
+        print(f"ОТКАЗ: @адресов {len(handles)} — за прогон не больше {p.resolve_max_per_run} (pace.resolve_max_per_run). "
+              "Разбейте список на части с паузой между ними: поиск по адресу Telegram ограничивает (02.12.2026: "
+              "ожидание 6657 с после 121 адреса подряд).")
+        return 2
+    runs_f = p.data_dir / "resolve-runs.jsonl"
+    if handles and runs_f.is_file():
+        last = [json.loads(x) for x in runs_f.read_text(encoding="utf-8").splitlines() if x.strip()]
+        last = [r for r in last if r.get("account") == acc.number]
+        if last:
+            ago = dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(last[-1]["time"])
+            if ago < dt.timedelta(minutes=p.resolve_min_gap_min):
+                left = p.resolve_min_gap_min - int(ago.total_seconds() // 60)
+                print(f"ОТКАЗ: прошлый прогон по @адресам на номере {acc.number} был {int(ago.total_seconds() // 60)} мин "
+                      f"назад — пауза {p.resolve_min_gap_min} мин (pace.resolve_min_gap_min), ещё ~{left} мин.")
+                return 2
     found: dict[int, dict] = {}
     c = await _connected(acc)
+
+    def _mark_run():   # пауза считается от конца прогона по @адресам (и после стопа)
+        if handles:
+            p.data_dir.mkdir(parents=True, exist_ok=True)
+            with runs_f.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"time": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                                     "account": acc.number, "handles": len(handles)}) + "\n")
 
     async def call(req):
         for _ in range(2):
@@ -322,6 +346,7 @@ async def find_chats(p: Profile, acc: Account, words: list[str], strict: bool = 
             await pause(p)
     finally:
         await c.disconnect()
+        _mark_run()
     if not found:
         print("групп не найдено — карта не записана; смените слова")
         return 1

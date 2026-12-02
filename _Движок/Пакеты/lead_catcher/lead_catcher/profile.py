@@ -179,6 +179,8 @@ class Profile:
     accounts: dict[int, AccountSpec]
     seconds_between_requests: float = 3.0
     messages_per_day: int = 500
+    resolve_max_per_run: int = 40     # find-chats: @адресов за прогон (02.12.2026: FloodWait 6657 с после 121 подряд)
+    resolve_min_gap_min: int = 30     # find-chats: пауза между прогонами по @адресам, минут
     private_dir: Path | None = None   # контакты администраторов и полные описания — вне git
     outreach: "Outreach | None" = None  # ответы авторам вопросов; None — отправка выключена
     contact: "Contact | None" = None    # администраторы и боты чатов из белого списка; None — выключено
@@ -289,6 +291,11 @@ def load(instance_dir: str | Path) -> Profile:
     if active not in accs:
         raise ProfileError(f"active={active!r} — такого номера нет в accounts")
     pace = d.get("pace") or {}
+    rmax, rgap = int(pace.get("resolve_max_per_run", 40)), int(pace.get("resolve_min_gap_min", 30))
+    if not (1 <= rmax <= 60):
+        raise ProfileError("pace.resolve_max_per_run — от 1 до 60 @адресов за прогон")
+    if rgap < 10:
+        raise ProfileError("pace.resolve_min_gap_min — не меньше 10 минут между прогонами")
     proxy_env = d.get("proxy_env") or []
     if not isinstance(proxy_env, list):
         raise ProfileError("proxy_env — список имён переменных в квадратных скобках")
@@ -306,6 +313,8 @@ def load(instance_dir: str | Path) -> Profile:
         accounts=accs,
         seconds_between_requests=float(pace.get("seconds_between_requests", 3)),
         messages_per_day=int(pace.get("messages_per_day_to_model", 500)),
+        resolve_max_per_run=rmax,
+        resolve_min_gap_min=rgap,
         private_dir=_path(root, d.get("private_dir"), "private_dir", required=False),
         outreach=_outreach(d.get("outreach"), accs),
         contact=_contact(d.get("contact"), accs, root),
