@@ -257,6 +257,14 @@ async def find_chats(p: Profile, acc: Account, words: list[str]) -> int:
             await pause(p, 1.5)
         now = dt.datetime.now(dt.timezone.utc)
         for row in found.values():
+            if not row.get("участников"):   # при поиске по адресу Telegram часто не отдаёт число — карточка группы
+                try:
+                    full = await call(functions.channels.GetFullChannelRequest(channel=row["_e"]))
+                    row["участников"] = getattr(full.full_chat, "participants_count", "") or ""
+                except StopSignal:
+                    raise
+                except Exception:
+                    pass
             try:
                 hist = await call(functions.messages.GetHistoryRequest(
                     peer=row["_e"], offset_id=0, offset_date=None, add_offset=0, limit=100, max_id=0, min_id=0,

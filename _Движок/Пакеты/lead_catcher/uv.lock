@@ -43,7 +43,7 @@ wheels = [
 
 [[package]]
 name = "lead-catcher"
-version = "1.10.2"
+version = "1.10.3"
 source = { editable = "." }
 dependencies = [
     { name = "python-socks", extra = ["asyncio"] },
