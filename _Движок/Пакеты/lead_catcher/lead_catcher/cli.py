@@ -87,6 +87,8 @@ def _parser() -> argparse.ArgumentParser:
     sg.add_argument("--words", nargs="+", required=True)
     sg.add_argument("--days", type=int, default=365)
     sg.add_argument("--limit", type=int, default=30)
+    sg.add_argument("--strict-flood", action="store_true", help="любой FloodWait — стоп прогона")
+    sg.add_argument("--day-cap", type=int, default=None, help="дневной потолок текстов ниже профильного (только понизить)")
     rp = sub.add_parser("reply")
     rp.add_argument("--queue", required=True, help="CSV «;»: ссылка;текст;статус (берутся строки «отправить»)")
     rp.add_argument("--send", action="store_true", help="отправить по-настоящему; без флага — сухой прогон")
@@ -252,5 +254,6 @@ def _run(argv: list[str] | None = None) -> int:
     if a.cmd == "read-sample":
         return asyncio.run(C.read_sample(p, acc, a.groups, a.hours, a.max, strict=a.strict_flood))
     if a.cmd == "search-groups":
-        return asyncio.run(C.search_groups(p, acc, a.groups, a.words, a.days, a.limit))
+        return asyncio.run(C.search_groups(p, acc, a.groups, a.words, a.days, a.limit, strict=a.strict_flood,
+                                           day_cap=a.day_cap))
     return 2

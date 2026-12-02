@@ -306,6 +306,22 @@ def test_strict_flood_stops_reading(tmp_path, monkeypatch):
         asyncio.run(collect.read_sample(p, A.resolve(p, 1), ["@a"], strict=True))
 
 
+def test_search_raw_matches_count_duplicates_and_day_cap(tmp_path, monkeypatch):
+    """1.11.1: совпадения считаются до удаления повторов; day_cap только понижает потолок."""
+    import csv as _csv
+
+    inst = make_instance(tmp_path)
+    (inst / "allowed_chats.txt").write_text("@a\n@b\n", encoding="utf-8")
+    p = P.load(inst)
+    monkeypatch.setattr(collect, "pause", lambda *a, **k: asyncio.sleep(0))
+    same = [_Msg(1, "Реклама: бризеры"), _Msg(2, "Реклама: бризеры")]
+    monkeypatch.setattr(collect, "client", lambda acc: _fake_client({"a": same, "b": [_Msg(3, "Реклама: бризеры")]}))
+    assert asyncio.run(collect.search_groups(p, A.resolve(p, 1), ["@a", "@b"], ["реклама"], day_cap=300)) == 0
+    sf = next(collect.out_dir(p).glob("сводка-поиска*.csv"))
+    rows = {r["группа"]: r for r in _csv.DictReader(sf.open(encoding="utf-8-sig"), delimiter=";")}
+    assert rows["@a"]["совпадений"] == "2" and rows["@b"]["совпадений"] == "1" and rows["@b"]["новых_текстов_в_выборку"] == "0"
+
+
 def test_search_counts_in_day_cap(tmp_path, monkeypatch):
     inst = make_instance(tmp_path)
     f = inst / "profile.yaml"

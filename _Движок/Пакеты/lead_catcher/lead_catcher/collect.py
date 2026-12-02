@@ -178,16 +178,22 @@ async def read_sample(p: Profile, acc: Account, groups: list[str], hours: int = 
 
 
 async def search_groups(p: Profile, acc: Account, groups: list[str], words: list[str], days: int = 365,
-                        limit: int = 30) -> int:
+                        limit: int = 30, strict: bool = False, day_cap: int | None = None) -> int:
+    """Поиск слов по истории разрешённых чатов. С 1.11.1: «совпадений» по группе и слову — до удаления повторов
+    (сетевой пост в каждой группе считается в каждой), в выборку текст идёт один раз; strict — любой FloodWait стоп;
+    day_cap — дневной потолок ниже профильного (только понизить)."""
     names = guard_allowed(p, groups)
     d = out_dir(p)
     left = day_left(p, d)
+    if day_cap is not None:
+        left = min(left, day_cap - (p.messages_per_day - left))
     if left <= 0:
         print(f"дневной потолок {p.messages_per_day} выбран — следующая порция завтра")
         return 0
     since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)
     out = new_file(d, "поиск-в-группах", ".jsonl")
     written, seen, table, capped = 0, set(), collections.Counter(), False
+    raw = collections.Counter()
     c = await _connected(acc)
     try:
         with out.open("w", encoding="utf-8") as f:
@@ -200,6 +206,7 @@ async def search_groups(p: Profile, acc: Account, groups: list[str], words: list
                         async for m in c.iter_messages(g, search=w, limit=limit, wait_time=p.seconds_between_requests / 2):
                             if m.date < since:
                                 break
+                            raw[(g, w)] += 1
                             text = clean(m.message or "")
                             if not text or text in seen:
                                 continue
@@ -215,7 +222,7 @@ async def search_groups(p: Profile, acc: Account, groups: list[str], words: list
                     except StopSignal:
                         raise
                     except Exception as e:
-                        await handle(p, acc, e)
+                        await handle(p, acc, e, strict=strict)
                         print(f"@{g} «{w}»: прервано — {type(e).__name__}")
                     table[(g, w)] = n
                     written += n
@@ -225,8 +232,16 @@ async def search_groups(p: Profile, acc: Account, groups: list[str], words: list
                 await pause(p, 2)
     finally:
         await c.disconnect()
+        if table:
+            sf = out.with_name(out.stem.replace("поиск-в-группах", "сводка-поиска") + ".csv")
+            with sf.open("w", encoding="utf-8-sig", newline="") as fh:
+                wr = csv.writer(fh, delimiter=";")
+                wr.writerow(["группа", "слово", "дней", "совпадений", "упёрлись_в_limit", "новых_текстов_в_выборку"])
+                for (g, w), n in table.items():
+                    wr.writerow(["@" + g, w, days, raw[(g, w)], "да" if raw[(g, w)] >= limit else "", n])
+            print(f"сводка поиска (совпадения до удаления повторов): {sf}")
     for (g, w), n in table.items():
-        print(f"  @{g} «{w}»: {n}")
+        print(f"  @{g} «{w}»: совпадений {raw[(g, w)]}, новых текстов {n}")
     return _verify(out, written, allow_zero=True)
 
 
