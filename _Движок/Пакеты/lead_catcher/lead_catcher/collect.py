@@ -61,11 +61,14 @@ def day_left(p: Profile, d: Path) -> int:
     return p.messages_per_day - used
 
 
-async def handle(p: Profile, acc: Account, e: BaseException) -> None:
-    """Стоп-сигнал — остановить прогон. FloodWait до 5 минут — выждать, затем продолжать. Прочее — вызывающему."""
+async def handle(p: Profile, acc: Account, e: BaseException, strict: bool = False) -> None:
+    """Стоп-сигнал — остановить прогон. FloodWait до 5 минут — выждать, затем продолжать (strict — любой FloodWait
+    тоже стоп). Прочее — вызывающему."""
     from telethon.errors import FloodWaitError
 
     kind = classify(e)
+    if not kind and strict and isinstance(e, FloodWaitError):
+        kind = f"ожидание {e.seconds} с (строгий режим чтения)"
     if kind:
         raise stop(p, acc.number, kind, type(e).__name__)
     if isinstance(e, FloodWaitError) and e.seconds <= MAX_WAIT_S:
@@ -103,7 +106,11 @@ def _verify(out: Path, written: int, allow_zero: bool = False) -> int:
     return 0
 
 
-async def read_sample(p: Profile, acc: Account, groups: list[str], hours: int = 24, max_per_group: int = 300) -> int:
+async def read_sample(p: Profile, acc: Account, groups: list[str], hours: int = 24, max_per_group: int = 300,
+                      strict: bool = False) -> int:
+    """Пробное чтение разрешённых чатов. С 1.11.0 рядом с выборкой — сводка по группам (только числа): прочитано за
+    окно, служебных, сообщений от людей, уникальных авторов. Идентификаторы авторов в память дальше подсчёта не идут и
+    нигде не пишутся. strict — любой FloodWait останавливает прогон."""
     pairs = [split_window(g) for g in groups]
     names = guard_allowed(p, [g for g, _ in pairs])
     windows = {n: (w or hours) for n, (_, w) in zip(names, pairs)}
@@ -115,6 +122,7 @@ async def read_sample(p: Profile, acc: Account, groups: list[str], hours: int = 
     out = new_file(d, f"выборка-{hours}ч", ".jsonl")
     now = dt.datetime.now(dt.timezone.utc)
     written, seen, capped = 0, set(), False
+    summary: list[list] = []
     c = await _connected(acc)
     try:
         with out.open("w", encoding="utf-8") as f:
@@ -122,12 +130,17 @@ async def read_sample(p: Profile, acc: Account, groups: list[str], hours: int = 
                 if capped:
                     break
                 since = now - dt.timedelta(hours=windows[g])
-                n_read = n_kept = 0
+                n_read = n_kept = n_service = 0
+                authors: set = set()
                 try:
                     async for m in c.iter_messages(g, limit=max_per_group, wait_time=p.seconds_between_requests / 2):
                         if m.date < since:
                             break
                         n_read += 1
+                        if getattr(m, "action", None) is not None:
+                            n_service += 1
+                            continue
+                        authors.add(getattr(m, "sender_id", None))
                         text = clean(m.message or "")
                         if not text or text in seen:
                             continue
@@ -143,13 +156,24 @@ async def read_sample(p: Profile, acc: Account, groups: list[str], hours: int = 
                 except StopSignal:
                     raise
                 except Exception as e:
-                    await handle(p, acc, e)
+                    await handle(p, acc, e, strict=strict)
                     print(f"@{g}: прервано — {type(e).__name__}")
                 print(f"@{g}: прочитано за {windows[g]} ч {n_read}, в выборку {n_kept}")
+                summary.append(["@" + g, windows[g], n_read, n_service, n_read - n_service, len(authors - {None}),
+                                "да" if n_read >= max_per_group else "", "да" if capped else ""])
+                authors.clear()
                 written += n_kept
                 await pause(p, 2)
     finally:
         await c.disconnect()
+        if summary:
+            sf = out.with_name(out.stem.replace("выборка", "сводка-выборки") + ".csv")
+            with sf.open("w", encoding="utf-8-sig", newline="") as fh:
+                w = csv.writer(fh, delimiter=";")
+                w.writerow(["группа", "окно_ч", "прочитано", "служебных", "от_людей", "уникальных_авторов",
+                            "упёрлись_в_max_per_group", "дневной_потолок"])
+                w.writerows(summary)
+            print(f"сводка по группам (только числа): {sf}")
     return _verify(out, written)
 
 

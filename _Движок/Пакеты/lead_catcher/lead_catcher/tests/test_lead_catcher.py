@@ -274,6 +274,38 @@ def test_flood_wait_under_5min_is_waited_not_skipped(tmp_path, monkeypatch):
     assert A.last_stop(p, 1) is None
 
 
+def test_read_sample_summary_counts_authors_without_ids(tmp_path, monkeypatch):
+    """1.11.0: сводка по группе — только числа: служебные отдельно, уникальные авторы без идентификаторов."""
+    import csv as _csv
+
+    inst = make_instance(tmp_path)
+    (inst / "allowed_chats.txt").write_text("@a\n", encoding="utf-8")
+    p = P.load(inst)
+    msgs = [_Msg(1, "душно"), _Msg(2, "проветриваю"), _Msg(3, "ещё вопрос"), _Msg(4, "")]
+    for m, sender in zip(msgs, [101, 101, 202, None]):
+        m.sender_id, m.action = sender, None
+    msgs[3].action = "вступил в группу"
+    monkeypatch.setattr(collect, "pause", lambda *a, **k: asyncio.sleep(0))
+    monkeypatch.setattr(collect, "client", lambda acc: _fake_client({"a": msgs}))
+    assert asyncio.run(collect.read_sample(p, A.resolve(p, 1), ["@a"])) == 0
+    sf = next(collect.out_dir(p).glob("сводка-выборки*.csv"))
+    row = list(_csv.DictReader(sf.open(encoding="utf-8-sig"), delimiter=";"))[0]
+    assert (row["прочитано"], row["служебных"], row["от_людей"], row["уникальных_авторов"]) == ("4", "1", "3", "2")
+    assert "101" not in sf.read_text(encoding="utf-8-sig") and "202" not in sf.read_text(encoding="utf-8-sig")
+
+
+def test_strict_flood_stops_reading(tmp_path, monkeypatch):
+    from telethon import errors
+
+    inst = make_instance(tmp_path)
+    (inst / "allowed_chats.txt").write_text("@a\n", encoding="utf-8")
+    p = P.load(inst)
+    monkeypatch.setattr(collect, "pause", lambda *a, **k: asyncio.sleep(0))
+    monkeypatch.setattr(collect, "client", lambda acc: _fake_client({"a": errors.FloodWaitError(request=None, capture=10)}))
+    with pytest.raises(stops.StopSignal):
+        asyncio.run(collect.read_sample(p, A.resolve(p, 1), ["@a"], strict=True))
+
+
 def test_search_counts_in_day_cap(tmp_path, monkeypatch):
     inst = make_instance(tmp_path)
     f = inst / "profile.yaml"

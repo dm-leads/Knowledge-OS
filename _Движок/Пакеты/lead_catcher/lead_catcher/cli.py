@@ -81,6 +81,7 @@ def _parser() -> argparse.ArgumentParser:
     rs.add_argument("groups", nargs="+")
     rs.add_argument("--hours", type=int, default=24)
     rs.add_argument("--max", type=int, default=300)
+    rs.add_argument("--strict-flood", action="store_true", help="любой FloodWait — стоп прогона (по умолчанию до 5 мин ждём)")
     sg = sub.add_parser("search-groups")
     sg.add_argument("--groups", nargs="+", required=True)
     sg.add_argument("--words", nargs="+", required=True)
@@ -249,7 +250,7 @@ def _run(argv: list[str] | None = None) -> int:
     if a.cmd == "chat-info":
         return asyncio.run(C.chat_info(p, acc, a.handles))
     if a.cmd == "read-sample":
-        return asyncio.run(C.read_sample(p, acc, a.groups, a.hours, a.max))
+        return asyncio.run(C.read_sample(p, acc, a.groups, a.hours, a.max, strict=a.strict_flood))
     if a.cmd == "search-groups":
         return asyncio.run(C.search_groups(p, acc, a.groups, a.words, a.days, a.limit))
     return 2
