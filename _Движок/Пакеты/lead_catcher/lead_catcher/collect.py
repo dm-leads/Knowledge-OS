@@ -407,6 +407,15 @@ async def find_chats(p: Profile, acc: Account, words: list[str], strict: bool = 
         last = [json.loads(x) for x in runs_f.read_text(encoding="utf-8").splitlines() if x.strip()]
         last = [r for r in last if r.get("account") == acc.number]
         if last:
+            today = dt.datetime.now().astimezone().date()   # местные сутки устройства
+            used = sum(int(r.get("handles") or 0) for r in last
+                       if dt.datetime.fromisoformat(r["time"]).astimezone().date() == today)
+            if used + len(handles) > p.resolve_max_per_day:
+                print(f"ОТКАЗ: на номере {acc.number} сегодня уже {used} @адресов, с этим прогоном было бы "
+                      f"{used + len(handles)} — за сутки не больше {p.resolve_max_per_day} (pace.resolve_max_per_day). "
+                      f"Сегодня можно ещё {max(p.resolve_max_per_day - used, 0)}; остальное — завтра (03.12.2026: "
+                      "ожидание 72859 с на 186-м адресе дня).")
+                return 2
             ago = dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(last[-1]["time"])
             if ago < dt.timedelta(minutes=p.resolve_min_gap_min):
                 left = p.resolve_min_gap_min - int(ago.total_seconds() // 60)

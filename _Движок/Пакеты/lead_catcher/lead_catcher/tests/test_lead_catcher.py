@@ -379,6 +379,15 @@ def test_find_chats_resolve_cap_and_gap(tmp_path, monkeypatch, capsys):
          "handles": 40}) + "\n", encoding="utf-8")
     assert asyncio.run(collect.find_chats(p, A.resolve(p, 1), ["@a"])) == 2
     assert "пауза 30 мин" in capsys.readouterr().out
+    # 1.15.0: суточный потолок — 100 @адресов на номер; прогоны давно (пауза соблюдена), но сегодня уже 95
+    early = dt.datetime.now().astimezone().replace(hour=0, minute=5, second=0, microsecond=0)
+    (p.data_dir / "resolve-runs.jsonl").write_text("".join(_json.dumps(
+        {"time": (early + dt.timedelta(minutes=k)).isoformat(), "account": 1, "handles": n}) + "\n"
+        for k, n in ((0, 40), (1, 40), (2, 15))), encoding="utf-8")
+    if dt.datetime.now().astimezone() - early > dt.timedelta(minutes=40):   # тест в первые минуты суток пропускаем
+        assert asyncio.run(collect.find_chats(p, A.resolve(p, 1), [f"@c{i}" for i in range(6)])) == 2
+        out = capsys.readouterr().out
+        assert "не больше 100" in out and "ещё 5" in out
     f = inst / "profile.yaml"
     with pytest.raises(P.ProfileError, match="resolve_max_per_run"):
         f.write_text(f.read_text(encoding="utf-8").replace("pace:", "pace:\n  resolve_max_per_run: 100", 1),

@@ -181,6 +181,7 @@ class Profile:
     messages_per_day: int = 500
     resolve_max_per_run: int = 40     # find-chats: @адресов за прогон (02.12.2026: FloodWait 6657 с после 121 подряд)
     resolve_min_gap_min: int = 30     # find-chats: пауза между прогонами по @адресам, минут
+    resolve_max_per_day: int = 100    # find-chats: @адресов на номер за местные сутки (03.12.2026: FloodWait 72859 с на 186-м)
     private_dir: Path | None = None   # контакты администраторов и полные описания — вне git
     outreach: "Outreach | None" = None  # ответы авторам вопросов; None — отправка выключена
     contact: "Contact | None" = None    # администраторы и боты чатов из белого списка; None — выключено
@@ -296,6 +297,9 @@ def load(instance_dir: str | Path) -> Profile:
         raise ProfileError("pace.resolve_max_per_run — от 1 до 60 @адресов за прогон")
     if rgap < 10:
         raise ProfileError("pace.resolve_min_gap_min — не меньше 10 минут между прогонами")
+    rday = int(pace.get("resolve_max_per_day", 100))
+    if not (1 <= rday <= 120):
+        raise ProfileError("pace.resolve_max_per_day — от 1 до 120 @адресов на номер за сутки (стопы 121 и 186)")
     proxy_env = d.get("proxy_env") or []
     if not isinstance(proxy_env, list):
         raise ProfileError("proxy_env — список имён переменных в квадратных скобках")
@@ -315,6 +319,7 @@ def load(instance_dir: str | Path) -> Profile:
         messages_per_day=int(pace.get("messages_per_day_to_model", 500)),
         resolve_max_per_run=rmax,
         resolve_min_gap_min=rgap,
+        resolve_max_per_day=rday,
         private_dir=_path(root, d.get("private_dir"), "private_dir", required=False),
         outreach=_outreach(d.get("outreach"), accs),
         contact=_contact(d.get("contact"), accs, root),
