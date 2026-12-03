@@ -5,7 +5,8 @@
   login N                    вход по номеру (телефон, код, пароль вводит человек в терминале)
   check [N]                  жива ли сессия номера (по умолчанию — активного)
   use N                      сделать номер активным (решение человека)
-  find-chats СЛОВО|@адрес …  карта открытых групп: название, участники, живость (без текстов)
+  find-chats СЛОВО|@адрес …  карта открытых групп: название, участники, живость (без текстов);
+                             --channels — каналы: подписчики, посты за 7 дней, просмотры, рекламные посты
   chat-info @чат …           описание группы и видимые администраторы (контакты — в private_dir, вне git)
   read-sample @чат[:часы] …  [--hours 24 --max 300]   пробное чтение разрешённых чатов
   search-groups --groups @чат … --words слово …  [--days 365 --limit 30]   поиск по истории разрешённых чатов
@@ -76,6 +77,8 @@ def _parser() -> argparse.ArgumentParser:
     fc = sub.add_parser("find-chats")
     fc.add_argument("words", nargs="+")
     fc.add_argument("--strict-flood", action="store_true", help="любой FloodWait — стоп прогона")
+    fc.add_argument("--channels", action="store_true",
+                    help="каналы вместо групп: подписчики, постов за 7 дней, просмотры, рекламных постов (только числа)")
     ci = sub.add_parser("chat-info")
     ci.add_argument("handles", nargs="+")
     rs = sub.add_parser("read-sample")
@@ -253,7 +256,7 @@ def _run(argv: list[str] | None = None) -> int:
     acc = A.resolve(p, None)
     print(f"аккаунт №{acc.number}; сеть: {acc.net_label}")
     if a.cmd == "find-chats":
-        return asyncio.run(C.find_chats(p, acc, a.words, strict=a.strict_flood))
+        return asyncio.run(C.find_chats(p, acc, a.words, strict=a.strict_flood, channels=a.channels))
     if a.cmd == "chat-info":
         return asyncio.run(C.chat_info(p, acc, a.handles))
     if a.cmd == "read-sample":

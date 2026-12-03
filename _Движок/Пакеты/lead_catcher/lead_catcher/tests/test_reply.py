@@ -253,6 +253,36 @@ def test_agent_rule_sends_questions_and_calls_owner(env, monkeypatch):
     assert rows[1]["статус"] == "отправлено" and sent == [(11, "Сколько в каждом чате участников?")]
 
 
+@pytest.mark.parametrize("texts,only", [
+    (["Добрый день"], True), (["Здравствуйте!", "да?"], True), (["привет 👋"], True), ([], True),
+    (["Добрый день", "Пост 1000 ₽"], False), (["Добрый день. Что рекламируете?"], False),
+    (["Здравствуйте. Реклама только в чате барахолка"], False)])
+def test_greeting_only(texts, only):
+    assert R.greeting_only([_Msg(i + 1, t) for i, t in enumerate(texts)]) is only
+
+
+def test_agent_rule_waits_for_substance_after_greeting(env, monkeypatch):
+    """1.14.0, правило 03.12: на одно приветствие агент не отвечает — строка ждёт; человек может ответить сам."""
+    tmp, inst = env
+    _enable(inst)
+    p = _reply_on(inst)
+    _allow(p, ALLOW)
+    sent: list = []
+    dl = _dialogs()
+    dl[11] = [_Msg(5, "наш вопрос", out=True), _Msg(6, "Добрый день!")]
+    monkeypatch.setattr(collect, "client", lambda acc: _client(ENT, dl, sent))
+    q = _q(tmp, [_row("@adm_a", "Подскажите условия размещения?", who="агент по правилу 02.12")])
+    assert _go(p, q, send=True) == 0
+    row = R.read_rows(q)[0]
+    assert sent == [] and row["статус"] == "отправить" and "без сути" in row["ошибка"]
+    dl[11].append(_Msg(7, "Пост 1000 ₽, закреп 3000 ₽"))
+    assert _go(p, q, send=True) == 0
+    assert sent == [(11, "Подскажите условия размещения?")]
+    q2 = _q(tmp, [_row("@adm_b", "Ответ человека", who="Пётр")])   # строка, утверждённая человеком, — без проверки
+    dl[12].append(_Msg(6, "Привет"))
+    assert _go(p, q2, send=True) == 0 and sent[-1] == (12, "Ответ человека")
+
+
 def test_text_already_sent_by_hand_is_not_repeated(env, monkeypatch):
     tmp, inst = env
     _enable(inst)

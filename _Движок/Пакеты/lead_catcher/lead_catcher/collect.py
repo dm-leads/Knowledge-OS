@@ -368,7 +368,29 @@ def liveness(messages, now: dt.datetime) -> tuple[int, str, int]:
     return len(week), (max(dates).strftime("%d.%m.%Y") if dates else ""), n_auth
 
 
-async def find_chats(p: Profile, acc: Account, words: list[str], strict: bool = False) -> int:
+AD_POST_RX = re.compile(r"\berid\b|#реклама|\bреклама\b", re.I)
+
+
+def channel_stats(messages, now: dt.datetime, last_n: int = 20) -> dict:
+    """Числа канала по последним постам (с 1.14.0): постов за 7 дней, средние и медианные просмотры последних
+    last_n постов старше суток (свежие ещё набирают просмотры), рекламных постов среди прочитанных (пометка «реклама»
+    или erid). Текст поста проверяется в памяти и не сохраняется; наружу — только числа."""
+    posts = [m for m in messages if getattr(m, "date", None) and getattr(m, "action", None) is None]
+    week = sum(1 for m in posts if (now - m.date).days < 7)
+    aged = sorted((m for m in posts if now - m.date >= dt.timedelta(days=1) and getattr(m, "views", None) is not None),
+                  key=lambda m: m.date, reverse=True)[:last_n]
+    views = sorted(m.views for m in aged)
+    ads = sum(1 for m in posts if AD_POST_RX.search(getattr(m, "message", "") or ""))
+    return {"постов за 7 дней": week,
+            "просмотров в среднем": round(sum(views) / len(views)) if views else "",
+            "просмотров медиана": views[len(views) // 2] if views else "",
+            "постов в расчёте просмотров": len(views),
+            "рекламных постов": ads, "постов прочитано": len(posts),
+            "последний пост": max(m.date for m in posts).strftime("%d.%m.%Y") if posts else ""}
+
+
+async def find_chats(p: Profile, acc: Account, words: list[str], strict: bool = False,
+                     channels: bool = False) -> int:
     """Карта открытых групп по словам или по списку @адресов: название, адрес, число участников и живость (даты
     последних 100 сообщений, с 1.13.0 — и число уникальных авторов за 7 дней). Тексты, имена, ники и id не
     сохраняются. В allowed_chats не пишет — решение человека."""
@@ -423,9 +445,11 @@ async def find_chats(p: Profile, acc: Account, words: list[str], strict: bool = 
                 print(f"{h}: не найдено — {type(e).__name__}")
                 await pause(p)
                 continue
-            if isinstance(ch, types.Channel) and ch.megagroup:
+            if isinstance(ch, types.Channel) and (ch.broadcast if channels else ch.megagroup):
                 found.setdefault(ch.id, {"группа": ch.title, "адрес": h, "участников": ch.participants_count or "",
                                          "найдена по": {"списку"}, "_e": ch})
+            elif channels:
+                print(f"{h}: не канал (группа или закрытый) — пропускаю")
             else:
                 print(f"{h}: не открытая группа (канал или закрытый чат) — пропускаю")
             await pause(p)
@@ -433,7 +457,8 @@ async def find_chats(p: Profile, acc: Account, words: list[str], strict: bool = 
             res = await call(functions.contacts.SearchRequest(q=w, limit=30))
             n = 0
             for ch in res.chats:
-                if not isinstance(ch, types.Channel) or not ch.megagroup or not ch.username:
+                if not isinstance(ch, types.Channel) or not (ch.broadcast if channels else ch.megagroup) \
+                        or not ch.username:
                     continue
                 n += 1
                 row = found.setdefault(ch.id, {"группа": ch.title, "адрес": "@" + ch.username,
@@ -456,11 +481,15 @@ async def find_chats(p: Profile, acc: Account, words: list[str], strict: bool = 
                 hist = await call(functions.messages.GetHistoryRequest(
                     peer=row["_e"], offset_id=0, offset_date=None, add_offset=0, limit=100, max_id=0, min_id=0,
                     hash=0))
-                n7, last, authors7 = liveness(hist.messages, now)
-                del hist  # тексты и авторы дальше не идут: из истории — только даты и число авторов
-                row["сообщений за 7 дней"] = n7
-                row["авторов за 7 дней"] = authors7
-                row["последнее сообщение"] = last
+                if channels:
+                    row.update(channel_stats(hist.messages, now))
+                    del hist  # тексты дальше не идут: из истории канала — только числа
+                else:
+                    n7, last, authors7 = liveness(hist.messages, now)
+                    del hist  # тексты и авторы дальше не идут: из истории — только даты и число авторов
+                    row["сообщений за 7 дней"] = n7
+                    row["авторов за 7 дней"] = authors7
+                    row["последнее сообщение"] = last
                 row["читается без вступления"] = "да"
             except StopSignal:
                 raise
@@ -476,10 +505,17 @@ async def find_chats(p: Profile, acc: Account, words: list[str], strict: bool = 
     if not found:
         print("групп не найдено — карта не записана; смените слова")
         return 1
-    out = new_file(out_dir(p), "карта чатов", ".csv")
-    cols = ["группа", "адрес", "участников", "сообщений за 7 дней", "авторов за 7 дней", "последнее сообщение",
-            "читается без вступления", "найдена по"]
-    rows = sorted(found.values(), key=lambda r: -(r.get("сообщений за 7 дней") or 0))
+    if channels:
+        out = new_file(out_dir(p), "карта каналов", ".csv")
+        cols = ["группа", "адрес", "участников", "постов за 7 дней", "просмотров в среднем", "просмотров медиана",
+                "постов в расчёте просмотров", "рекламных постов", "постов прочитано", "последний пост",
+                "читается без вступления", "найдена по"]
+        rows = sorted(found.values(), key=lambda r: -(r.get("просмотров в среднем") or 0))
+    else:
+        out = new_file(out_dir(p), "карта чатов", ".csv")
+        cols = ["группа", "адрес", "участников", "сообщений за 7 дней", "авторов за 7 дней", "последнее сообщение",
+                "читается без вступления", "найдена по"]
+        rows = sorted(found.values(), key=lambda r: -(r.get("сообщений за 7 дней") or 0))
     with out.open("w", encoding="utf-8-sig", newline="") as f:
         wr = csv.writer(f, delimiter=";")
         wr.writerow(cols)

@@ -342,6 +342,27 @@ def test_liveness_counts_unique_authors_only():
     assert collect.liveness([], now) == (0, "", 0)
 
 
+def test_channel_stats_numbers_only():
+    """1.14.0: find-chats --channels — постов за 7 дней, просмотры постов старше суток, рекламные посты; только числа."""
+    import datetime as dt
+    from types import SimpleNamespace as NS
+
+    now = dt.datetime(2026, 12, 3, 12, 0, tzinfo=dt.timezone.utc)
+    msgs = [
+        NS(date=now - dt.timedelta(hours=3), views=50, action=None, message="свежий пост"),        # моложе суток
+        NS(date=now - dt.timedelta(days=2), views=1000, action=None, message="Реклама. ООО Ромашка erid:abc"),
+        NS(date=now - dt.timedelta(days=3), views=2000, action=None, message="новости дома"),
+        NS(date=now - dt.timedelta(days=10), views=3000, action=None, message="старый пост"),
+        NS(date=now - dt.timedelta(days=4), views=None, action="pin", message=""),                   # служебное
+    ]
+    s = collect.channel_stats(msgs, now)
+    assert s["постов за 7 дней"] == 3 and s["постов в расчёте просмотров"] == 3
+    assert s["просмотров в среднем"] == 2000 and s["просмотров медиана"] == 2000
+    assert s["рекламных постов"] == 1 and s["последний пост"] == "03.12.2026"
+    assert all(not isinstance(v, str) or "Ромашка" not in v for v in s.values())
+    assert collect.channel_stats([], now)["просмотров в среднем"] == ""
+
+
 def test_find_chats_resolve_cap_and_gap(tmp_path, monkeypatch, capsys):
     """1.11.3: @адресов за прогон не больше pace.resolve_max_per_run; между прогонами пауза resolve_min_gap_min."""
     import datetime as dt
