@@ -406,6 +406,10 @@ def _ignored(instance):
     passport = Path(content_engine.__file__).parent / "_паспорт_выпуска.json"
     if passport.is_file():
         wanted.append(passport)
+    base = Path(checker.root).resolve()
+    # файл вне репозитория инстанса (выпуск в другом репозитории, пакет ссылкой) его .gitignore не касается;
+    # без фильтра relative_to падал — 04.12.2026 так падала проверка в выпуске проекта
+    wanted = [p for p in wanted if Path(p).resolve().is_relative_to(base)]
     hit = []
     for path in wanted:
         ignored, why = checker.ignored(path)

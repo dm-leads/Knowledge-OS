@@ -99,3 +99,23 @@ def test_ignored_checklist_warned(tmp_path):
     (inst / "tech_checklist.yaml").write_text("schema_version: 1\nchecks: {}\n", encoding="utf-8")
     item = _ignored(Instance(inst / "profile.yaml", today=TODAY))
     assert item["light"] == YELLOW and "tech_checklist.yaml" in item["detail"]
+
+
+def test_ignored_skips_passport_outside_repo(tmp_path, monkeypatch):
+    """Паспорт выпуска вне репозитория инстанса не сверяется с его .gitignore и не роняет проверку."""
+    import content_engine
+    from content_engine.steps.check import GREEN, _ignored
+    from .conftest import base_profile
+    release = tmp_path / "release" / "content_engine"
+    release.mkdir(parents=True)
+    (release / "_паспорт_выпуска.json").write_text("{}", encoding="utf-8")
+    (release / "__init__.py").write_text("", encoding="utf-8")
+    monkeypatch.setattr(content_engine, "__file__", str(release / "__init__.py"))
+    root = tmp_path / "repo"
+    (root / ".git").mkdir(parents=True)
+    (root / ".gitignore").write_text("*.json\n", encoding="utf-8")
+    inst = root / "instance"
+    inst.mkdir()
+    (inst / "profile.yaml").write_text(yaml.safe_dump(base_profile(), allow_unicode=True), encoding="utf-8")
+    item = _ignored(Instance(inst / "profile.yaml", today=TODAY))
+    assert item["light"] == GREEN
