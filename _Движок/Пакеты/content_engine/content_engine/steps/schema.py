@@ -12,10 +12,23 @@ from __future__ import annotations
 import re
 
 from ..adapters.corpus import HEADING, split_front_matter
+from ..core.markdown_html import IMAGE, LINK
+
+
+def _inline_plain(text: str) -> str:
+    """Строка FAQ без разметки markdown: в JSON-LD уходит текст, а не «[текст](адрес)» и звёздочки."""
+    text = IMAGE.sub("", text)
+    text = LINK.sub(r"\1", text)
+    text = re.sub(r"(\*\*|__)(.+?)\1", r"\2", text)
+    text = re.sub(r"`([^`]*)`", r"\1", text)
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def faq_pairs(body: str, faq_heading: str) -> list[tuple[str, str]]:
-    """Пары «вопрос — ответ» из раздела FAQ: вопрос — строка, которая кончается «?», ответ — строки до следующего."""
+    """Пары «вопрос — ответ» из раздела FAQ: вопрос — строка, которая кончается «?», ответ — строки до следующего.
+
+    Ссылки, жирный и код снимаются: разметка страницы получает чистый текст (на 04.12.2026 в ответы попадало
+    «[статья 12](https://…)» — сайт показывал в JSON-LD markdown)."""
     lines = body.splitlines()
     start = next((i for i, l in enumerate(lines) if (m := HEADING.match(l)) and len(m.group(1)) >= 2
                   and m.group(2).lower().startswith(faq_heading.lower())), None)
@@ -26,7 +39,7 @@ def faq_pairs(body: str, faq_heading: str) -> list[tuple[str, str]]:
         m = HEADING.match(line)
         if m and len(m.group(1)) <= 2:
             break
-        text = (m.group(2) if m else line).strip().strip("*_ ").strip()
+        text = _inline_plain((m.group(2) if m else line).strip().strip("*_ ").strip())
         if text.endswith("?"):
             if question:
                 pairs.append((question, " ".join(answer).strip()))
@@ -115,7 +128,7 @@ def problems(nodes: list[dict], *, schema_slug: str, title: str, h1s: list[str],
     if faqp is not None:
         entities = faqp.get("mainEntity", [])
         entities = entities if isinstance(entities, list) else [entities]
-        norm = lambda s: re.sub(r"\s+", " ", s or "").strip()           # noqa: E731
+        norm = lambda s: _inline_plain(s or "")                         # noqa: E731 — текст FAQ может быть с разметкой
         lost = [q.get("name", "") for q in entities if isinstance(q, dict)
                 and norm(q.get("name", "")) not in norm(faq_text)]
         if lost:

@@ -136,3 +136,11 @@ def test_build_without_approval_refused(inst, project):  # noqa: F811
     put(inst, GOOD)
     (inst.brief_dir(TID) / "article.md").write_text(CLEAN, encoding="utf-8")
     assert main(["assemble", "build", TID, "--profile", str(project)]) == 1
+
+
+def test_faq_answers_without_markdown():
+    """Ответ FAQ в разметке — чистый текст: ссылка становится словами, жирный и код снимаются."""
+    body = ("# Заголовок\n\n## Частые вопросы\n\n### Какой **штраф** за курение?\n\n"
+            "По [статье 6.24 КоАП](https://example.ru/koap) — от 500 рублей, см. `таблицу`.\n\n## Дальше\n")
+    pairs = schema.faq_pairs(body, "Частые вопросы")
+    assert pairs == [("Какой штраф за курение?", "По статье 6.24 КоАП — от 500 рублей, см. таблицу.")]
