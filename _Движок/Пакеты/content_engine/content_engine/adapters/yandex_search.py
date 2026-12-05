@@ -69,6 +69,9 @@ class YandexSearchSerp:
     def site_keywords(self, domain: str, base: str, limit: int):
         raise SourceError("Yandex Search API: запросов своего домена нет — не подключено (их дают консоли)")
 
+    def competitor_keywords(self, competitor: str, own_domain: str, base: str, limit: int):
+        raise SourceError("Yandex Search API: запросов конкурента нет — их даёт база выдачи (Keys.so)")
+
     def remaining(self) -> int:
         return 10 ** 9                  # суточной квоты объектов нет: предел — деньги, его держит бюджет-гейт
 
@@ -106,6 +109,9 @@ class FallbackSerp:
 
     def site_keywords(self, domain, base, limit):
         return self._try("site_keywords", domain, base, limit)
+
+    def competitor_keywords(self, competitor, own_domain, base, limit):
+        return self._try("competitor_keywords", competitor, own_domain, base, limit)
 
     def remaining(self) -> int:
         return self._try("remaining")

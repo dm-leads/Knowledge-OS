@@ -79,7 +79,8 @@ class CloudWordstat:
     def top(self, phrase: str, n: int) -> tuple[list, list]:
         data = self.client.call("POST", TOP, json=self._body({"phrase": phrase, "numPhrases": str(n),
                                                               "regions": [self.region]}))
-        pairs = lambda key: [(r["phrase"], float(r["count"])) for r in data.get(key) or []]   # noqa: E731
+        # нулевую частоту API не передаёт (поле `count` опущено, как у protobuf): фраза без поля — ноль показов
+        pairs = lambda key: [(r["phrase"], float(r.get("count") or 0)) for r in data.get(key) or []]   # noqa: E731
         return pairs("results"), pairs("associations")
 
     def dynamics(self, phrase: str, months: int = 24) -> list[tuple[str, float]]:

@@ -149,3 +149,19 @@ def test_check_top_404_means_not_in_base():
     serp = make_keysso(script={"tools/check-top": [Response(404, {"message": "не найдено"})]})
     result = serp.top(["редкая фраза", "ещё одна"], "msk")
     assert {r.status for r in result.values()} == {NOT_IN_BASE}
+
+
+def test_fallback_competitor_keywords_goes_to_first_source():
+    """1.6.3: сбор спроса с запасным источником выдачи падал — у FallbackSerp не было competitor_keywords."""
+    from content_engine.adapters.yandex_search import FallbackSerp
+
+    class Broken:
+        def competitor_keywords(self, *a):
+            raise SourceError("нет")
+
+    class Good:
+        def competitor_keywords(self, competitor, own, base, limit):
+            return [{"query": "x", "competitor": competitor}][:limit]
+    serp = FallbackSerp([("broken", Broken), ("good", Good)])
+    assert serp.competitor_keywords("a.ru", "b.ru", "msk", 5) == [{"query": "x", "competitor": "a.ru"}]
+    assert serp.last_source == "good"
