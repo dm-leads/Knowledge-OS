@@ -76,6 +76,29 @@ async def handle(p: Profile, acc: Account, e: BaseException, strict: bool = Fals
         await asyncio.sleep(e.seconds + 5)
 
 
+TIMEOUT_EXIT = 5
+
+
+class RunTimeout(SystemExit):
+    """Прогон остановлен пределом времени (код выхода 5). Не стоп аккаунта: stops.jsonl не пишется, номер свободен."""
+    def __init__(self):
+        super().__init__(TIMEOUT_EXIT)
+
+
+def over_deadline(p: Profile, started: dt.datetime) -> bool:
+    """С 1.16.0: прогон дольше pace.run_timeout_min — стоп, а не молчаливое ожидание (06.12.2026 поиск висел 4+ ч)."""
+    return dt.datetime.now(dt.timezone.utc) - started > dt.timedelta(minutes=p.run_timeout_min)
+
+
+def timeout_record(p: Profile, acc: Account, cmd: str, why: str) -> None:
+    """Предел времени сработал: причина — на экран и в data/timeouts.jsonl; прогон останавливается."""
+    p.data_dir.mkdir(parents=True, exist_ok=True)
+    with (p.data_dir / "timeouts.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"time": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                             "account": acc.number, "команда": cmd, "причина": why}, ensure_ascii=False) + "\n")
+    print(f"СТОП по времени ({cmd}): {why}. Причина записана в data/timeouts.jsonl; прогон остановлен.")
+
+
 async def _connected(acc: Account):
     """Подключение под замком сессии; замок снимается вместе с disconnect()."""
     from lead_catcher.lock import SessionLock
@@ -194,18 +217,37 @@ async def search_groups(p: Profile, acc: Account, groups: list[str], words: list
     out = new_file(d, "поиск-в-группах", ".jsonl")
     written, seen, table, capped = 0, set(), collections.Counter(), False
     raw = collections.Counter()
+    started = dt.datetime.now(dt.timezone.utc)
     c = await _connected(acc)
+
+    async def fetch(g, w):
+        got = []
+        async for m in c.iter_messages(g, search=w, limit=limit, wait_time=p.seconds_between_requests / 2):
+            if m.date < since:
+                break
+            got.append(m)
+        return got
+
     try:
         with out.open("w", encoding="utf-8") as f:
             for g in names:
                 for w in words:
                     if capped:
                         break
+                    if over_deadline(p, started):
+                        timeout_record(p, acc, "search-groups", f"прогон дольше {p.run_timeout_min} мин")
+                        capped = True
+                        break
                     n = 0
                     try:
-                        async for m in c.iter_messages(g, search=w, limit=limit, wait_time=p.seconds_between_requests / 2):
-                            if m.date < since:
-                                break
+                        try:
+                            msgs = await asyncio.wait_for(fetch(g, w), timeout=p.request_timeout_s)
+                        except asyncio.TimeoutError:
+                            timeout_record(p, acc, "search-groups",
+                                           f"@{g} «{w}»: запрос дольше {p.request_timeout_s} с")
+                            capped = True
+                            break
+                        for m in msgs:
                             raw[(g, w)] += 1
                             text = clean(m.message or "")
                             if not text or text in seen:
@@ -432,16 +474,29 @@ async def find_chats(p: Profile, acc: Account, words: list[str], strict: bool = 
                 fh.write(json.dumps({"time": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                                      "account": acc.number, "handles": len(handles)}) + "\n")
 
+    started = dt.datetime.now(dt.timezone.utc)
+
+    async def timed(req):
+        """С 1.16.0: предел на запрос (pace.request_timeout_s) и на весь прогон (pace.run_timeout_min)."""
+        if over_deadline(p, started):
+            timeout_record(p, acc, "find-chats", f"прогон дольше {p.run_timeout_min} мин")
+            raise RunTimeout()
+        try:
+            return await asyncio.wait_for(c(req), timeout=p.request_timeout_s)
+        except asyncio.TimeoutError:
+            timeout_record(p, acc, "find-chats", f"{type(req).__name__}: запрос дольше {p.request_timeout_s} с")
+            raise RunTimeout() from None
+
     async def call(req):
         for _ in range(2):
             try:
-                return await c(req)
+                return await timed(req)
             except Exception as e:
                 await handle(p, acc, e, strict=strict)  # стоп поднимет; короткое ожидание выждет — тогда повтор
                 from telethon.errors import FloodWaitError
                 if not isinstance(e, FloodWaitError):
                     raise
-        return await c(req)
+        return await timed(req)
 
     try:
         for h in [w for w in words if w.startswith("@")]:

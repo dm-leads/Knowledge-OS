@@ -331,6 +331,43 @@ def test_search_raw_matches_count_duplicates_and_day_cap(tmp_path, monkeypatch):
     assert rows["@a"]["совпадений"] == "2" and rows["@b"]["совпадений"] == "1" and rows["@b"]["новых_текстов_в_выборку"] == "0"
 
 
+def test_search_stops_on_request_timeout(tmp_path, monkeypatch):
+    """1.16.0: запрос дольше pace.request_timeout_s — прогон стоит, причина в data/timeouts.jsonl, а не тишина часами
+    (06.12.2026 поиск висел 4+ ч без записи). Номер не стопится: stops.jsonl не пишется."""
+    import json as _json
+
+    inst = make_instance(tmp_path)
+    (inst / "allowed_chats.txt").write_text("@a\n@b\n", encoding="utf-8")
+    f = inst / "profile.yaml"
+    f.write_text(f.read_text(encoding="utf-8").replace("pace:", "pace:\n  request_timeout_s: 10", 1), encoding="utf-8")
+    p = P.load(inst)
+    assert p.request_timeout_s == 10
+    monkeypatch.setattr(collect, "pause", lambda *a, **k: asyncio.sleep(0))
+
+    class Hang:
+        async def connect(self): pass
+        async def disconnect(self): pass
+        async def is_user_authorized(self): return True
+
+        def iter_messages(self, g, **k):
+            async def gen():
+                await asyncio.sleep(3600)
+                yield None
+            return gen()
+
+    monkeypatch.setattr(collect, "client", lambda acc: Hang())
+    real_wait_for = asyncio.wait_for
+    monkeypatch.setattr(collect.asyncio, "wait_for", lambda aw, timeout: real_wait_for(aw, timeout=0.05))
+    asyncio.run(collect.search_groups(p, A.resolve(p, 1), ["@a", "@b"], ["реклама"], day_cap=300))
+    rec = [_json.loads(x) for x in (p.data_dir / "timeouts.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(rec) == 1 and rec[0]["команда"] == "search-groups" and "@a" in rec[0]["причина"]
+    assert A.last_stop(p, 1) is None
+    with pytest.raises(P.ProfileError, match="request_timeout_s"):
+        f.write_text(f.read_text(encoding="utf-8").replace("request_timeout_s: 10", "request_timeout_s: 5"),
+                     encoding="utf-8")
+        P.load(inst)
+
+
 def test_liveness_counts_unique_authors_only():
     """1.13.0: find-chats считает уникальных авторов за 7 дней — служебные и без отправителя не в счёт, наружу число."""
     import datetime as dt

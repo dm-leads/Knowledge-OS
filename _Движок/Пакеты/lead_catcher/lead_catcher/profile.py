@@ -182,6 +182,8 @@ class Profile:
     resolve_max_per_run: int = 40     # find-chats: @адресов за прогон (02.12.2026: FloodWait 6657 с после 121 подряд)
     resolve_min_gap_min: int = 30     # find-chats: пауза между прогонами по @адресам, минут
     resolve_max_per_day: int = 100    # find-chats: @адресов на номер за местные сутки (03.12.2026: FloodWait 72859 с на 186-м)
+    request_timeout_s: int = 120      # search-groups, find-chats: предел на один запрос (06.12.2026: поиск висел 4+ ч)
+    run_timeout_min: int = 90         # search-groups, find-chats: предел на весь прогон
     private_dir: Path | None = None   # контакты администраторов и полные описания — вне git
     outreach: "Outreach | None" = None  # ответы авторам вопросов; None — отправка выключена
     contact: "Contact | None" = None    # администраторы и боты чатов из белого списка; None — выключено
@@ -297,6 +299,9 @@ def load(instance_dir: str | Path) -> Profile:
         raise ProfileError("pace.resolve_max_per_run — от 1 до 60 @адресов за прогон")
     if rgap < 10:
         raise ProfileError("pace.resolve_min_gap_min — не меньше 10 минут между прогонами")
+    rto, runto = int(pace.get("request_timeout_s", 120)), int(pace.get("run_timeout_min", 90))
+    if not (10 <= rto <= 600) or not (5 <= runto <= 240):
+        raise ProfileError("pace.request_timeout_s — от 10 до 600 с; pace.run_timeout_min — от 5 до 240 мин")
     rday = int(pace.get("resolve_max_per_day", 100))
     if not (1 <= rday <= 120):
         raise ProfileError("pace.resolve_max_per_day — от 1 до 120 @адресов на номер за сутки (стопы 121 и 186)")
@@ -320,6 +325,8 @@ def load(instance_dir: str | Path) -> Profile:
         resolve_max_per_run=rmax,
         resolve_min_gap_min=rgap,
         resolve_max_per_day=rday,
+        request_timeout_s=rto,
+        run_timeout_min=runto,
         private_dir=_path(root, d.get("private_dir"), "private_dir", required=False),
         outreach=_outreach(d.get("outreach"), accs),
         contact=_contact(d.get("contact"), accs, root),
