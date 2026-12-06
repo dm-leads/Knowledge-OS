@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import re
 
-PHONE = re.compile(r"(?<!\d)(?:\+?\d[\s\-()]*){10,15}(?!\d)")
+# с 1.15.1: разделители в номере — любые пробелы (и неразрывные), точки, скобки и все виды дефисов и тире:
+# ‐ ‑ ‒ – — ― − ﹣ － (06.12.2026 номер с неразрывными дефисами U+2011 прошёл в выборку необезличенным)
+SEP = r"[\s.()\-‐‑‒–—―−﹣－]"
+PHONE = re.compile(rf"(?<!\d)(?:\+?\d{SEP}*){{10,15}}(?!\d)")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
 NICK = re.compile(r"(?<!\w)@\w{4,}")
 LINK = re.compile(r"(?i)(?:tg://\S+|(?:https?://)?(?:www\.|m\.)?(?:t\.me|telegram\.me|wa\.me|vk\.com|vk\.ru|"

@@ -194,6 +194,15 @@ def test_mask_covers_mtproto_secret_and_short_password(tmp_path):
     assert "abc" not in p.mask("pass abc end")
 
 
+@pytest.mark.parametrize("sep", ["-", "‐", "‑", "‒", "–", "—", "―", "−", "﹣",
+                                 "－", " ", " ", " ", " ", ".", " ‑ "])
+def test_redact_phone_any_separator(sep):
+    """1.15.1: телефон с любыми дефисами, тире и пробелами внутри (06.12.2026 прошёл номер с U+2011)."""
+    for raw in (f"8{sep}916{sep}123{sep}45{sep}67", f"+7{sep}(916){sep}123{sep}45{sep}67", f"8916{sep}1234567"):
+        s = clean(f"Звоните Ивану {raw} в любое время")
+        assert "[телефон]" in s and "123" not in s and "916" not in s, (repr(sep), s)
+
+
 def test_redact_social_links():
     s = clean("пишите vk.com/id12345 или https://instagram.com/ivan.petrov, tg://user?id=123456")
     for bad in ("id12345", "ivan.petrov", "123456"):
