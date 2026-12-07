@@ -203,6 +203,15 @@ def test_redact_phone_any_separator(sep):
         assert "[телефон]" in s and "123" not in s and "916" not in s, (repr(sep), s)
 
 
+def test_redact_any_http_link():
+    """1.16.1: любая ссылка с http(s) или www — пометкой (07.12.2026 прошла ссылка на профиль Авито)."""
+    s = clean("Телефон для связи: 89161234567https://www.avito.ru/user/5b4854aa25d992ab/profile?src=sharing "
+              "и сайт www.master-ivan.ru/prices")
+    for bad in ("avito", "5b4854aa25d992ab", "master-ivan", "1234567"):
+        assert bad not in s, s
+    assert s.count("[ссылка]") == 2
+
+
 def test_redact_social_links():
     s = clean("пишите vk.com/id12345 или https://instagram.com/ivan.petrov, tg://user?id=123456")
     for bad in ("id12345", "ivan.petrov", "123456"):
