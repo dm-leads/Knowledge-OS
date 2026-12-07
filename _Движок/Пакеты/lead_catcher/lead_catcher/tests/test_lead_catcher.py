@@ -205,9 +205,9 @@ def test_redact_phone_any_separator(sep):
 
 def test_redact_any_http_link():
     """1.16.1: любая ссылка с http(s) или www — пометкой (07.12.2026 прошла ссылка на профиль Авито)."""
-    s = clean("Телефон для связи: 89161234567https://www.avito.ru/user/5b4854aa25d992ab/profile?src=sharing "
+    s = clean("Телефон для связи: 80001234567https://www.avito.ru/user/0000000000000000/profile?src=sharing "
               "и сайт www.master-ivan.ru/prices")
-    for bad in ("avito", "5b4854aa25d992ab", "master-ivan", "1234567"):
+    for bad in ("avito", "0000000000000000", "master-ivan", "1234567"):   # номер заведомо фиктивный (8 000 …)
         assert bad not in s, s
     assert s.count("[ссылка]") == 2
 
