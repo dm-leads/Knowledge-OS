@@ -295,7 +295,7 @@ def refill(instance, count: int | None = None, max_quota: int | None = None) -> 
 def take(instance, tid: str, max_quota: int | None = None) -> dict:
     """Взять тему в работу. Запрет в коде: без отчёта полного гейта за `gate_valid_days` — отказ."""
     from . import dedup
-    from .gate_topic import FREE
+    from .gate_topic import DISPUTED, FREE
     topics = load(instance)
     topic = _find(topics, tid)
     gate_info = topic.get("gate") or {}
@@ -304,9 +304,15 @@ def take(instance, tid: str, max_quota: int | None = None) -> dict:
     refusal = (f"тема {tid} без отчёта полного гейта «свободно» за последние {valid} дней — взять нельзя; "
                f"сначала `content-engine gate topic --from-queue {tid} --reserve`")
     report = _gate_report(gate_info.get("report", ""))
+    # «спорно» + решение судьи или человека «свободно» за тот же срок = «свободно» (1.6.4: иначе тема после судьи
+    # не бралась никогда — судья выдавал бронь, а взятие видело в отчёте гейта только «спорно»)
+    judged = topic.get("judge") or {}
+    judged_free = judged.get("verdict") == "свободно" and judged.get("date", "") >= oldest
+    verdict_ok = report is not None and (report.get("verdict") == FREE
+                                         or (judged_free and report.get("verdict") == DISPUTED))
     # сверяется сам отчёт гейта, а не только поля очереди: их можно поправить руками
     if not report or report.get("queue_id") != tid or report.get("topic") != topic["topic"] \
-            or not report.get("complete") or report.get("verdict") != FREE or report.get("date", "") < oldest:
+            or not report.get("complete") or not verdict_ok or report.get("date", "") < oldest:
         raise GateRefused(refusal)
     if topic["status"] != GATED:
         raise GateRefused(f"тема {tid} в статусе {topic['status']}, взять можно только gated")

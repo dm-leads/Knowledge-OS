@@ -235,3 +235,18 @@ def test_donors_from_sitemap_theses_only_and_foreign_refused(project, web):
     assert kinds == {"заголовок", "число"} and all(t["source"] for t in donor["theses"])
     assert not any("Mulch keeps roots" in t["text"] for t in donor["theses"])   # текст без чисел не берётся
     assert "text" not in donor
+
+
+def test_take_after_judge_free_and_refused_without_judge(project):
+    """1.6.4: «спорно» в отчёте гейта + судья «свободно» — тема берётся; без решения судьи — отказ."""
+    inst, serp = mapped_topic(project, queue_mod.GATED)
+    t = queue_mod.load(inst)[0]
+    path = t["gate"]["report"]
+    rep = json.loads(open(path, encoding="utf-8").read())
+    rep["verdict"] = "спорно"
+    open(path, "w", encoding="utf-8").write(json.dumps(rep, ensure_ascii=False))
+    with pytest.raises(GateRefused, match="без отчёта полного гейта"):
+        queue_mod.take(inst, TID)
+    t["judge"] = {"verdict": "свободно", "by": "судья", "date": TODAY.isoformat()}
+    queue_mod.save(inst, [t])
+    assert queue_mod.take(inst, TID)["taken"]
