@@ -1,6 +1,6 @@
 """Запуск Codex-читателя на один курс по «Промпту 2» (изучение купленных курсов, 12.2026).
 
-    python запуск_codex.py <ВОЛНА> "<папка курса в D:\\Курсы>" [--model gpt-6.1-terra] [--max-runs 8]
+    python запуск_codex.py <ВОЛНА> "<папка курса в D:\\Курсы>" [--model gpt-6.2-sol] [--max-runs 8]
 
 Собирает промпт из файла промптов (шаблон «Промпт 2» + строка «Что ищем» для курса), кладёт его в
 <рабочая папка>\\_запуск\\промпт.txt, проверяет лимиты (kos_codex_limits.py), запускает самую свежую копию
@@ -56,7 +56,7 @@ def unread(work):
 
 
 def limits():
-    out = subprocess.run([sys.executable, "-I", LIMITS], capture_output=True)
+    out = subprocess.run([sys.executable, "-I", LIMITS, "--max-5h", "97", "--max-week", "97"], capture_output=True)
     return out.returncode, out.stdout.decode("utf-8", "replace").splitlines()[0] if out.stdout else ""
 
 
@@ -64,7 +64,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("wave")
     ap.add_argument("course")
-    ap.add_argument("--model", default="gpt-6.1-terra")
+    ap.add_argument("--model", default="gpt-6.2-sol")
     ap.add_argument("--max-runs", type=int, default=8)
     a = ap.parse_args()
     prompt, work = build_prompt(a.wave, a.course)
