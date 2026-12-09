@@ -186,3 +186,138 @@
   - **Анти-склейка:** 9 типов страниц (`Category / Feature / Template / Calculator / Comparison / Alternative / Migration / Pricing / Guide`), кластер строится по SERP-intent, а не по словам (пример: `/harvest-pricing` объединил 6 cost/pricing запросов с общим спросом 790 US+GB и KD 0–10 вместо 6 похожих страниц).
   - **Разделение 2 артефактов:** `raw research` (сырой CSV без ручных правок) vs `decision map` (`keyword, country, volume, kd, intent, business_fit, page_type, canonical_path, status, source, notes`).
   - Живой срез `Invoisin` (1 сент. 2026): 499 пар `ключ × страна` (US/GB) → 31 строка уже ранжируется, 13 в топ-10, из них 25/31 вокруг `harvest`.
+
+---
+
+## 3. Текстовые уроки — _текст\3. Текстовые уроки\3. Карта ключей и архитектура страниц.docx.txt
+
+- [факт: _текст\3. Текстовые уроки\3. Карта ключей и архитектура страниц.docx.txt, строки 1–70] **Keyword Ownership Map (защита от склейки и каннибализации):**
+  - Правило `one intent → one canonical URL`: разделять URL по **задаче пользователя**, а не по словесным вариациям. Пример разведения (4 задачи в одном кластере): `import from harvest` (сделать сейчас → `/import-from-harvest`), `how to migrate…` (понять процесс/риски → `/harvest-import`), `harvest alternative` (выбор замены → `/vs/harvest`), `harvest pricing` (сравнение цены → `/harvest-pricing`). Пример объединения: `toggl invoice` и `toggl track invoice` → один URL `/vs/toggl` (вторая страница дала бы thin duplicate).
+  - **Архитектура `hub → spoke`:** двусторонние контекстные ссылки между hub и spokes; для однотипных семейств (напр. `invoice templates`) использовать **rotating related links**, чтобы страницы не повторяли один и тот же статический блок ссылок.
+  - **7-пунктовый гейт статуса `ready`:** маршрут существует + `HTTP 200` + Title/H1/контент соответствуют intent + корректный canonical + URL в sitemap + есть внутренние ссылки + пройдены фактический и визуальный QA. Автоматический локальный `route-check` валидирует пути и генерирует импорт для Rank Tracker без расхода API.
+  - **Диагностика и лечение каннибализации (4 сигнала / 5 решений):** сигналы — показы одного query на нескольких URL, еженедельная смена landing page в Google, старая страница теряет позиции при стагнации новой, почти одинаковые Title/H1. Лечение — склеить через redirect / развести intent и Title/H1 / усилить внутренние ссылки на канонического владельца / убрать ключ с чужой страницы / улучшать существующий URL вместо создания нового.
+
+---
+
+## 3. Текстовые уроки — _текст\3. Текстовые уроки\4. AI-производство полезных страниц.docx.txt
+
+- [факт: _текст\3. Текстовые уроки\4. AI-производство полезных страниц.docx.txt, строки 1–94] **Стандарт создания полезных programmatic-страниц (защита от thin content и галлюцинаций):**
+  - **13-польная `page specification` ДО запуска AI:** `primary_intent`, `audience`, `canonical_path`, `primary_keyword`, `supporting_keywords`, `promise`, `proof`, `unique_module`, `conversion`, `fresh_facts`, `official_sources`, `internal_links`, `schema`. Стоп-правило: **если `proof`, `unique_module` и `conversion` пустые — генерация текста не спасёт страницу**.
+  - **8 типов уникальных модулей:** интерактивный калькулятор (пример: `/calculators/timesheet` — 7-дневная сетка start/end/break, ночные смены, HH:MM + decimal, hourly-rate, print/PDF вместо «ещё 1 200 слов»), downloadable CSV/XLSX, реальный product UI, пошаговый импортер, прозрачная pricing table, decision matrix, конкретный шаблон, FAQ из реальных возражений.
+  - **Промпт-контракт (строки 43–56):** использовать только приложенный `data pack` и `official sources` с датой; запрет выдумывать функции/цены/отзывы/интеграции; модель обязана вернуть 5 отдельных блоков: (1) текст, (2) список `factual claims` для фактчека, (3) `missing evidence`, (4) возможное пересечение с другими страницами, (5) варианты внутренних ссылок.
+  - **Реестр изменчивых фактов (`fresh_facts`, строки 89–94):** `claim | source (URL) | checked_at (дата) | wording («на дату проверки») | owner`. Неизвестные скрытые сборы конкурентов не додумывать — показывать формулу и явно обозначать неизвестное.
+  - **Двухконтурный QA-гейт:** автоматический (9 проверок: status/robots/canonical, уникальность title/H1, primary intent, schema, битые ссылки, alt, sitemap, скорость, совпадение пути с ownership map) + человеческий (6 вопросов: лучше ли SERP? источники у изменчивых фактов? совпадение с реальным UI? нет ли воды? CTA продолжает intent? юридическая аккуратность сравнения?). Разметка черновика: `product fact / sourced fact / editorial inference / удалить`.
+
+---
+
+## 3. Текстовые уроки — _текст\3. Текстовые уроки\5. Comparison, alternative и migration pages.docx.txt
+
+- [факт: _текст\3. Текстовые уроки\5. Comparison, alternative и migration pages.docx.txt, строки 1–72] Архитектура конкурентного кластера (4 разных намерения = 4 связанных URL без doorway pages):
+  - `X alternative` (`/vs/harvest`) → shortlist и критерии, CTA «Сравнить на своих данных».
+  - `X pricing` (`/harvest-pricing`) → расчёт стоимости с официальными источниками и датой, CTA «Посчитать стоимость».
+  - `how to migrate from X` (`/harvest-import`) → инструкция, CTA «Посмотреть процесс импорта».
+  - `import from X` (`/import-from-harvest`) → продуктовый импортер (`Upload/Connect → Preview → Duplicates → Confirm → Imported → Signup`), показывающий что переносится/не переносится и дубли **до подтверждения и регистрации**, CTA «Импортировать и создать аккаунт».
+- [факт: _текст\3. Текстовые уроки\5. Comparison, alternative и migration pages.docx.txt, строки 15–26, 49–56] **8-блочная структура сильной comparison page** (включая честные сильные стороны конкурента — «кому конкурент подходит лучше», запрет на «лучший / в 10 раз дешевле» без методики и даты) + **7 правил trademark и factual hygiene** (описательное упоминание бренда, без имитации партнёрства, ссылки на официальные pricing/help, датирование, отделение фактов от выводов, обновление при смене тарифов).
+
+---
+
+## 3. Текстовые уроки — _текст\3. Текстовые уроки\6. Google Search Console как источник правды.docx.txt
+
+- [факт: _текст\3. Текстовые уроки\6. Google Search Console как источник правды.docx.txt, строки 1–66] Операционная работа с GSC:
+  - 4 статуса индексации и действия: `Unknown` (links + sitemap), `Discovered, not indexed` (ждать, усилить граф ссылок), `Crawled, not indexed` (Google видел, но не выбрал — улучшить ценность / проверить дубли!), `Indexed` (анализировать queries). Важный нюанс: агрегированный indexing report отстаёт от live `URL Inspection`.
+  - **Striking distance (позиции 4–20):** улучшать существующую страницу, а не создавать новую.
+  - **Ограничения GSC:** не делать выводов по 1 показу; учитывать `privacy threshold` (totals страницы могут превышать сумму видимых queries).
+  - **8-пунктовый еженедельный отчёт GSC:** `Indexed/sitemap`, `Clicks/Impressions/CTR/Position`, `New queries`, `Striking-distance`, `Wrong landing pages` (сверка с ownership map!), `Pages losing impressions`, `Organic signups`, `Decisions for next week`.
+
+---
+
+## 3. Текстовые уроки — _текст\3. Текстовые уроки\7. Bing Webmaster Tools и IndexNow.docx.txt
+
+- [факт: _текст\3. Текстовые уроки\7. Bing Webmaster Tools и IndexNow.docx.txt, строки 1–130] Полная инженерия **IndexNow + Bing Webmaster Tools**:
+  - IndexNow = push-уведомление об изменении/добавлении/удалении URL (не заменяет sitemap, внутренние ссылки и GSC; `200 OK` означает только приём уведомления, а не индексацию; не слать неизменённые URL каждый час).
+  - **9 требований безопасного post-deploy IndexNow hook (строки 95–105):** запуск только на production, валидация host и HTTPS, минимально ожидаемое число URL, проверка публичного `keyLocation`, дедупликация, исключение служебных/`noindex` URL, логирование, non-blocking (временный сбой IndexNow не роняет деплой), ручной retry. Сначала прогонять в `dry-run`.
+  - В кейсе `Invoisin` Bing Keyword Research подсветил utility-спрос (`time card calculator`, `work hours calculator`) → создан `/calculators/timesheet`, а Bing Site Scan поймал 2 слишком длинных title.
+
+---
+
+## 3. Текстовые уроки — _текст\3. Текстовые уроки\8. G2, Capterra, Trustpilot и авторитет.docx.txt
+
+- [факт: _текст\3. Текстовые уроки\8. G2, Capterra, Trustpilot и авторитет.docx.txt, строки 1–99] Построение внешнего доверия (off-page) при `DR = 0`:
+  - **4 анти-иллюзии (строки 12–15):** `Backlink count ≠ Trust` (в кейсе Invoisin 451 backlinks / 347 domains дали `DR 0.0`, т.к. top-50 — спам + nofollow); `Indexable profile ≠ Follow link`; `Pending listing ≠ Citation`; `Review count ≠ Honest evidence`.
+  - **8-польный трекер площадок (строки 91–99):** `Status / HTTP / Robots / Link / Rel / Brand facts / Reviews / Referral` (не засчитывать `pending / noindex / nofollow` как earned authority).
+  - **Роли площадок (скоропортящееся — правила площадок проверять):** G2 и Capterra (категорийный софт-спрос, в кейсе milestone: 5 genuine reviews → 20 published reviews для рейтинга в G2 Billing) vs Trustpilot (company trust и branded SERP, не заменяет софт-каталоги). Запрет на выборочные приглашения только довольным, бонусы за отзыв и давление на оценку.
+  - **6 веток editorial authority** помимо каталогов: экспертные guest contributions, inclusion в tool roundups, data assets/бесплатные шаблоны, оригинальные исследования, партнёрские integration pages, упоминания в профсообществах.
+
+---
+
+## 3. Текстовые уроки — _текст\3. Текстовые уроки\9. Rank tracking и цикл улучшений.docx.txt
+
+- [факт: _текст\3. Текстовые уроки\9. Rank tracking и цикл улучшений.docx.txt, строки 1–80] Цикл улучшений на базе `Rank Tracker + GSC`:
+  - **6 сегментов позиций и действия (строки 74–80):** `Winner (1–3)` — CTR и конверсия; `Page 1 (4–10)` — proof и ссылки; `Striking distance (11–20)` — intent/title/content; `Emerging (21–50)` — усилить страницу и кластер; `Invisible (>50/нет)` — индексация/fit/authority; `Wrong page (любая)` — аудит ownership/каннибализации.
+  - **Анти-дублирование при смене бренда конкурента (строка 19):** запрос `harvest vs quickbooks` попадал на legacy-страницу TSheets → вместо нового URL обновили существующую («QuickBooks Time (formerly TSheets)») и сохранили единого canonical owner.
+  - **Матрица сверки `Rank Tracker × GSC` (строки 24–28):** `Rank ↑, imp ↑, signup 0` → проблема intent/CTA; `Rank ↓, GSC stable` → волатильность трекера; `GSC wrong landing` → ownership fix.
+  - **Дисциплина `one-change iteration` (строки 29–37):** менять 1 переменную за итерацию (запрещено одновременно менять title, H1, структуру, copy, CTA и ссылки), фиксировать `hypothesis / change / url / date / observe (14–28 дней) / success`. Еженедельный SEO review (45 мин) → максимум 5 решений на неделю; приоритет — улучшать page-two opportunities до создания новых страниц.
+
+---
+
+## 3. Текстовые уроки — _текст\3. Текстовые уроки\10. План запуска на 30 дней.docx.txt
+
+- [факт: _текст\3. Текстовые уроки\10. План запуска на 30 дней.docx.txt, строки 1–102] 4-недельный план запуска с явными **Quality Gates**:
+  - **Неделя 1 (Фундамент):** GSC+Bing, sitemap, тех. аудит, baseline, conversion event → *Gate:* `100 % sitemap URL проходят технический audit`.
+  - **Неделя 2 (Спрос и ownership):** 200–1 000 raw keywords, 10–20 кластеров, canonical path, Rank Tracker → *Gate:* `нет двух ready URL для одного intent`.
+  - **Неделя 3 (Производство):** 5–10 page specifications, product facts + official sources, unique module, AI-черновик + fact-check + 2-контурный QA, hub↔spoke → *Gate:* **`каждая страница полезна даже без SEO-текста`**.
+  - **Неделя 4 (Discovery, authority, measurement):** production sitemap, GSC, Bing Site Scan, IndexNow, P0 review profiles, честные отзывы, первые гипотезы → *Gate:* `у каждого live URL доказанный discovery path и владелец следующего действия`.
+- [факт: _текст\3. Текстовые уроки\10. План запуска на 30 дней.docx.txt, строки 54–66, 87–102] 7 антипаттернов запуска (`1 000 страниц в 1-й день`, `1 keyword = 1 URL`, только Ahrefs без GSC, вечная ручная отправка, «DR90 profile» без проверки noindex/nofollow, отзывы от друзей/сотрудников, переписывать всё при первом движении позиции), 9-метричный Scorecard (`Baseline vs День 30`) и 5 ролей.
+
+---
+
+## 3. Текстовые уроки — _текст\3. Текстовые уроки\11. Что проверяет isitagentready.com, по-человечески.docx.txt
+
+- [факт: _текст\3. Текстовые уроки\11. Что проверяет isitagentready.com, по-человечески.docx.txt, строки 1–100] Подробный разбор всех 19 проверок `isitagentready.com` (15 обязательных + 4 опциональных коммерческих; стандарты и протоколы — скоропортящееся, проверить по первоисточнику):
+  - **Найти (4/4):** `robots.txt`, `Sitemap`, `Link` HTTP-headers (указывают на `/.well-known/*` с первого запроса), `DNS-AID` (`_index._agents.<domain> SVCB 1 <domain> alpn="mcp" port=443 key65280=".well-known/mcp/server-card.json"`).
+  - **Прочитать (1/1):** `Markdown negotiation` — сервер при заголовке `Accept: text/markdown` отдаёт чистый текст без HTML-обвязки (проверка: `curl -H "Accept: text/markdown" https://...`).
+  - **Правила для ботов (2/2):** раздельные списки AI-ботов в `robots.txt` (разрешить поисковых: `OAI-SearchBot`, `PerplexityBot`, `Claude-SearchBot`; запретить обучающих: `GPTBot`, `CCBot`, `ClaudeBot`) + директива `Content-Signal: search=yes, ai-input=yes, ai-train=no`.
+  - **Подключиться к функциям (8 пунктов):** `/.well-known/api-catalog`, `/.well-known/mcp/server-card.json`, `/.well-known/agent-skills/index.json`, `WebMCP` (внутри браузера в сессии пользователя), `ARD` (`/.well-known/ai-catalog.json` + строка `Agentmap` в `robots.txt`), `OAuth discovery`, `OAuth Protected Resource` (RFC 9728 — отдельный путь под `/mcp` и честный `401` вместо `200` с ошибкой внутри), `Auth.md` (саморегистрация агента по спецификации WorkOS — не рисовать фейковые endpoints ради 100/100!).
+  - **Заплатить (4 опциональных, не влияют на балл):** `ACP` (Stripe+OpenAI), `UCP` (Google+Shopify и др.), `x402` (Coinbase, HTTP 402 + стейблкоины), `MPP` (Stripe, сессионные банковские рельсы).
+- [вывод] Наиболее практичные для SEO/AEO части — `Markdown negotiation` (`Accept: text/markdown`), разделение search-ботов vs train-ботов в `robots.txt` + `Content-Signal` и `Link headers`.
+
+---
+
+## 4. Материалы — _текст\4. Материалы\1. Рабочая тетрадь AI SEO.docx.txt
+
+- [факт: _текст\4. Материалы\1. Рабочая тетрадь AI SEO.docx.txt, строки 1–223] Единая операционная сводка курса (репозиторная структура, шаблоны, чек-листы):
+  - **Структура папки `seo/` в Git (строки 27–35):** `BASELINE.md`, `SEO_PLAN.md`, `raw-keywords.csv` (сырой экспорт без ручных правок), `keyword-map.csv` (решения команды), `page-specs/`, `experiments/`, `RELEASE_LOG.md`.
+  - **5 стоп-вопросов перед созданием страницы (строки 67–72):** запрос/кластер? задача (job)? что даёт сверх пересказа выдачи? какие факты требуют официального источника? логичный следующий шаг (CTA)? Нет ответа хотя бы на 1 → страницу не создавать.
+  - **9-пунктовый чек-лист `Humanizer` (строки 80–90):** удалить пустое вступление, заменить рекламные слова фактами, убрать монотонный ритм и одинаковые начала, не делать каждый вывод «главной идеей», разбить искусственные «группы по 3 пункта», не повторять H2 первым предложением, сохранить живые цифры/оговорки, не выдумывать историй, прочитать вслух и вырезать места, где хочется пролистать.
+  - **Реестр утверждений (строки 210–214):** `Claim | Тип (факт продукта / внешний изменчивый факт / гипотеза [запрещено публиковать без проверки] / редакторский вывод) | Source | Checked at | Owner | Можно публиковать`.
+  - **8-строчная таблица диагностики сбоев (строки 215–223)** (от старого кэша аудита и `NXDOMAIN` до «клики есть, регистраций нет → проверить соответствие CTA намерению») и **5 критериев остановки оптимизации** (строки 153–159).
+
+
+## 4. Материалы — 2. Практикум 2A. Полный кейворд-ресерч Invoisin в Ahrefs.docx.txt
+
+- [факт: _текст\4. Материалы\2. Практикум 2A. Полный кейворд-ресерч Invoisin в Ahrefs.docx.txt, стр. 1–6, 61–70] Живой учебный разбор экспорта Ahrefs Rank Tracker проекта `invoisin.com` (проект `10107161`, Google, Desktop, рынки US и GB, Monthly volume, срез 1 сентября 2026 против 2 августа 2026, последнее обновление строк 31 августа 2026). Единица учёта — пара `ключ × страна` (499 строк = 252 уникальных запроса в US и GB). Оговорка Ahrefs о временных колебаниях ranking data после изменений Google: решения принимать по кластеру, странице и тренду, затем сверять с GSC. (скоропортящееся — проверить по первоисточнику: срез позиций и метрик на 01.09.2026).
+- [факт: _текст\4. Материалы\2. Практикум 2A. Полный кейворд-ресерч Invoisin в Ahrefs.docx.txt, стр. 71–89] Сводка экспорта (499 строк):
+  - Известный суммарный volume US+GB = 864 160/мес (не прогноз трафика).
+  - Распределение позиций: топ-1–3 = 8, топ-4–10 = 5, топ-11–20 = 9 (зона быстрой доработки), топ-21–50 = 9, без позиции = 468. Итого ранжируется 31 строка (6,2 %), топ-10 = 13 (2,6 %), топ-20 = 22 (4,4 %); уникальных URL = 9.
+  - Модельный Ahrefs traffic = 48 (+44 в UI; 46 vs 5 по CSV), Average position = 13,4 (только по видимому набору!), Traffic value = \$3,3 (+\$3,2).
+  - По рынкам: US = 247 строк (17 в рейтинге, 6 топ-10, volume 648 610, traffic 39); GB = 252 строки (14 в рейтинге, 7 топ-10, volume 215 550, traffic 7).
+- [факт: _текст\4. Материалы\2. Практикум 2A. Полный кейворд-ресерч Invoisin в Ahrefs.docx.txt, стр. 9–15, 90–103] Главный вывод: ранний рост пришёл из Harvest-кластера — 109 строк из 499 содержат `harvest`, из них 25 ранжируются (80,6 % всех ранжирующихся строк), 9 в топ-10. Сильнейший запрос `harvest vs tsheets` (US, поз. 1, volume 90, KD 0) даёт 34 из 46 единиц модельного трафика — риск зависимости от одного запроса. Страница `/guides/import-all-data-from-harvest-api` взяла топ-3–10 по 4 запросам с `volume = 0` («слишком мало данных для оценки», а не отсутствие спроса). В продукте отдельно зафиксированы платящие мигранты из Harvest после роста цен в 10–20 раз, в GSC на 1 сентября `/harvest-import` показала +158 % impressions, но Ahrefs не доказывает причинность — нужна атрибуция регистраций и оплат.
+- [факт: _текст\4. Материалы\2. Практикум 2A. Полный кейворд-ресерч Invoisin в Ahrefs.docx.txt, стр. 16–23, 104–113] Зона быстрой доработки (позиции 11–20, 9 строк: `freshbooks vs harvest`, `harvest vs hubstaff`, `harvest vs quickbooks time`, `harvest vs quickbooks`, `import from harvest` и др.) — выгоднее дорабатывать раньше создания новых страниц: 1) проверить соответствие URL интенту, 2) сравнить title/H1/первый экран/структуру/доказательства с топ-10, 3) добавить внутренние ссылки с релевантных гайдов, 4) убрать конкуренцию между URL, 5) проверить GSC через 7–14 дней.
+- [факт: _текст\4. Материалы\2. Практикум 2A. Полный кейворд-ресерч Invoisin в Ahrefs.docx.txt, стр. 24–26, 114–118] 4 выявленные ошибки владения запросом (подмена URL / каннибализация):
+  1. `harvest vs quickbooks` → ранжируется `/vs/harvest-vs-tsheets` (не то сравнение);
+  2. `harvest vs quickbooks time` → `/vs/harvest-vs-tsheets` (неточное совпадение);
+  3. `harvest to invoisin` (GB) → `/vs/toggl-vs-harvest` (миграция попала на сравнение Toggl vs Harvest);
+  4. `invoisin login` (US) → `/invoice-generator` (навигационный запрос попал на генератор вместо входа/главной).
+  Правило: не плодить дубликаты, а назначить canonical owner, усилить точную страницу и проставить внутренние ссылки с точными анкорами.
+- [факт: _текст\4. Материалы\2. Практикум 2A. Полный кейворд-ресерч Invoisin в Ahrefs.docx.txt, стр. 27–38, 119–151] Карта 11 кластеров (`Harvest switch` 87 строк / vol 2 090 / 17 ранж., `Harvest API import` 4/0/4, `Harvest invoice import` 4/20/4, `Generator` 16/387 400/0, `Timesheet calculator` 12/209 220/0, `VAT calculator` 6/140 430/0, `Templates` 40/24 650/0, `ICP` 58/12 100/0, `Competitor comparisons` 90/4 610/0, `USP` 26/2 950/0, `Harvest pricing` 12/900/0) и топ-20 низкоконкурентных возможностей с KD ≤ 20 без позиции (исключены off-ICP темы: medical billing, OCR, invoice approval, enterprise invoice processing). Формула приоритета: `Приоритет = спрос × близость к продукту × коммерческое намерение × шанс дать лучший результат`. Порядок запуска для Invoisin: 1) migration/comparison по Harvest, 2) ICP-страницы (accountants, consultants, freelancers), 3) invoice templates (с редактируемым шаблоном/генератором), 4) calculators/generator как link magnets, 5) общие head terms после роста DR.
+- [факт: _текст\4. Материалы\2. Практикум 2A. Полный кейворд-ресерч Invoisin в Ahrefs.docx.txt, стр. 40–50, 152–169] 8-шаговый алгоритм работы с экспортом Rank Tracker (сохранить raw CSV → зафиксировать метаданные среза → посчитать распределение и долю `no rank` → разделить кластеры и off-ICP → найти поз. 4–20 и проверить владельца URL → сверить с GSC → сверить с signup/trial/оплатой → обновить decision map), словарь 18 колонок Ahrefs с типовыми ошибками чтения, и контрольная оговорка: 10 новых гайдов опубликованы 1 сентября (после обновления строк 31 августа), поэтому этот срез служит baseline для оценки эффекта после IndexNow и переобхода. Полная сырая таблица 499 строк (стр. 59) — экспорт исходных данных, агрегированный в сводных таблицах стр. 60–169.
+- [вывод] Практикум даёт эталонный шаблон разбора семантического среза для pSEO: он защищает от ловушки «гонки за volume» (387k в `Generator` vs 0–20 в `Harvest API/invoice import`, дающих платящих пользователей) и показывает конкретную механику диагностики каннибализации по колонке `Current URL` до масштабирования.
+
+
+## 4. Материалы — 3. Шаблоны и чек-листы.docx.txt
+
+- [факт: _текст\4. Материалы\3. Шаблоны и чек-листы.docx.txt, стр. 2–21] Расширенный YAML-шаблон `Page specification` (19 полей: `page_name`, `canonical_path`, `status`, `primary_intent`, `audience`, `primary_keyword`, `supporting_keywords`, `business_fit: 1-5`, `promise`, `proof`, `unique_module`, `conversion`, `fresh_facts`, `official_sources`, `internal_links_in`, `internal_links_out`, `schema`, `owner`, `last_reviewed_at`).
+- [факт: _текст\4. Материалы\3. Шаблоны и чек-листы.docx.txt, стр. 22–33] YAML-шаблон карточки `SEO experiment` (11 полей: `date`, `url`, `query`, `source: GSC | Bing | Ahrefs`, `signal`, `hypothesis`, `single_change`, `expected_result`, `observation_window`, `actual_result`, `decision: keep | revert | iterate`).
+- [факт: _текст\4. Материалы\3. Шаблоны и чек-листы.docx.txt, стр. 35, 50–53] Таблица `Review-site tracker` для площадок доверия (G2, Capterra, Trustpilot): 9 колонок `Site | Status | Public URL | Indexable | Official link | Rel | Reviews | Next action | Owner`.
+- [факт: _текст\4. Материалы\3. Шаблоны и чек-листы.docx.txt, стр. 37–48] Чек-лист `Production release` (11 пунктов): все routes существуют; все страницы отдают 200; нет случайного `noindex`; `canonical` совпадает с ownership map; sitemap содержит только canonical URLs; schema соответствует видимому контенту; `fresh_facts` перепроверены; внутренние ссылки добавлены; аналитика и конверсии работают; после deploy отправлен IndexNow; приоритетные URL проверены в GSC/Bing.
+- [вывод] Четыре компактных шаблона из этого файла закрывают весь операционный цикл pSEO (спецификация до генерации → релизный гейт → трастовые площадки → цикл однофакторных экспериментов) и пригодны для прямого переноса в рабочие шаблоны Knowledge-OS.
