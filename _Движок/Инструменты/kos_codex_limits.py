@@ -53,7 +53,12 @@ def main():
     if not lim:
         print("лимиты не найдены в ~/.codex/sessions — запустите codex хотя бы раз")
         return 1
-    p, s = lim["primary"], lim.get("secondary") or {}
+    p, s = dict(lim["primary"]), dict(lim.get("secondary") or {})
+    now = dt.datetime.now().timestamp()
+    for window in (p, s):  # запись старше сброса окна: окно уже обнулилось
+        if window and window.get("resets_at", now + 1) <= now:
+            window["used_percent"] = 0.0
+            window["resets_at"] = now
     age = dt.datetime.now() - dt.datetime.fromtimestamp(os.path.getmtime(path))
     print(f"5 часов: {fmt(p)}; неделя: {fmt(s) if s else 'нет данных'}; запись {int(age.total_seconds() // 60)} мин назад")
     over = p["used_percent"] >= args.max_5h or (s and s["used_percent"] >= args.max_week)
