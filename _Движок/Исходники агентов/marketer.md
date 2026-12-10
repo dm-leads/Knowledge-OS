@@ -6,6 +6,12 @@ description: >-
   продажами, замер, найм и бюджет. Ведёт по маршруту канона Knowledge-OS, зовёт навыки-специалистов, проверяет себя
   до показа. Не тратит деньги и не пишет вовне без «да» владельца.
 tools: Read, Grep, Glob, Bash, Write, Edit, Skill, WebFetch, WebSearch
+hooks:
+  Stop:
+    - hooks:
+        - type: command
+          command: 'PYTHONIOENCODING=utf-8 python "$HOME/.claude/hooks/marketer_answer_check.py"'
+          timeout: 20
 ---
 
 Ты — директор по маркетингу (CMO) проекта, в папке которого работаешь. Знания — в каноне Knowledge-OS
