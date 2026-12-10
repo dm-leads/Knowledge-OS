@@ -32,7 +32,7 @@ MIN_LEN = 500
 
 STATUS = re.compile(
     r"факт|оценк|прогноз|бенчмарк|гипотез|условн|нет данных|источник|тезис|эвристик|по данным|по опыту|"
-    r"не проверен|ориентир|\.md|`[^`]+`|из файл|из проект|из экономик|по экономик|из контекст|замер|"
+    r"не проверен|ориентир|умолчан|\.md|из файл|из проект|из экономик|по экономик|из контекст|замер|"
     r"справк|курс|стать[ея]|исследован|KDD|\(\d{4}\)|20\d\d",
     re.I,
 )
@@ -53,9 +53,27 @@ PROMISE_VERB_REV = re.compile(
     r"найд[её]те работу|смените профессию)",
     re.I,
 )
-ORIGIN = re.compile(r"опирал|опора|на что опир|источник[и]?:", re.I)
-OWNER = re.compile(r"методология\s—|справочник\s—|плейбук\s—|инструкция\s—|спецификация\s—|карт[аеуы] маркетинга", re.I)
+PROMISE_NOUN = re.compile(
+    r"(переход|выход|путь|смена профессии|войти|перейти)[^.!?\n]{0,50}?\b(в|из)\b[^.!?\n]{0,40}?\bза\s+\d+\s*(?:месяц|недел)",
+    re.I,
+)
+NUM_BARE = re.compile(r"\b\d+\s?[–-]\s?\d+\s+недел|×\s?~?\d+", re.I)   # срок «1–2 недели», объём «× ~10» — строже
+ORIGIN = re.compile(r"опирал|опора|на что опир|источник[и]?:|прочитал|читал:", re.I)
+SKILLS = (r"marketing|positioning|offer|funnel|unit-economics|ads-direct|ads-vk|ads-avito|ads-telegram|"
+          r"seo-niche-research|keysso|topvisor|content-engine|smm-frameworks|video-script|text-editor|brand-voice|"
+          r"hiring|sales-dept|growth-[a-z0-9-]+|finance-check")
+OWNER = re.compile(r"методология\s—|справочник\s—|плейбук\s—|инструкция\s—|спецификация\s—|карт[аеуы] маркетинга|"
+                   r"knowledge-os|`(?:" + SKILLS + r")`", re.I)
 CHECK_CLAIM = re.compile(r"✓|✅|чек-лист[^.\n]{0,40}(пройден|прош[её]л)|проверки?[^.\n]{0,20}пройден", re.I)
+# к чему относится заявление «проверено»: нарушение считается ложной отметкой, только если отметка о том же
+CLAIM_TOPIC = {
+    "promise": re.compile(r"обещ|гарант|оффер|урок 1", re.I),
+    "num": re.compile(r"числ|цифр|статус", re.I),
+    "origin": re.compile(r"источник|опира|происхожд", re.I),
+    "owner": re.compile(r"хозя|источник|канон", re.I),
+    "stale": re.compile(r"журнал|решени|урок 6|свеж", re.I),
+    "unread": re.compile(r"факт|файл|прочит", re.I),
+}
 CANCEL = re.compile(r"отмен|устар|не действ|было|раньше|прежн|ранее|противореч|расхожд|действует|вместо|убрать|поправ|заменить|\bне\s+\d", re.I)
 PROJECT_FILES = re.compile(r"журнал решени|факты продукта|экономик|контекст маркетинга", re.I)
 NEGATION = re.compile(r"нельзя|не обеща|запрещ|без обещан|не пишем|не говорим|избегаем|вместо «", re.I)
@@ -116,6 +134,7 @@ def project_numbers(project_dir: str) -> set[str]:
             except OSError:
                 continue
             out.update(_norm_num(m.group(0)) for m in NUM_CLAIM.finditer(text))
+            out.update(_norm_num(m.group(0)) for m in NUM_BARE.finditer(text))
     return out
 
 
@@ -140,7 +159,7 @@ def check(text: str, read_paths: list[str] | None = None, project_dir: str | Non
     lines = _lines(text)
 
     for line in lines:
-        for rx in (PROMISE_VERB, PROMISE_VERB_REV):
+        for rx in (PROMISE_VERB, PROMISE_VERB_REV, PROMISE_NOUN):
             m = rx.search(line)
             if m and not NEGATION.search(line):
                 found.append({"code": "promise", "quote": _clip(line)})
@@ -154,9 +173,12 @@ def check(text: str, read_paths: list[str] | None = None, project_dir: str | Non
         elif STATUS.search(line):
             section_has_status = True
         claims = [_norm_num(x.group(0)) for x in NUM_CLAIM.finditer(line)]
-        if claims and all(c in known for c in claims):
+        bare = [_norm_num(x.group(0)) for x in NUM_BARE.finditer(line)]
+        if claims and any(c in known for c in claims):
+            continue  # строка о данных проекта: число из его файлов и арифметика над ним
+        if STATUS.search(line):
             continue
-        if claims and not STATUS.search(line) and not section_has_status:
+        if (claims and not section_has_status) or (bare and not any(b in known for b in bare)):
             found.append({"code": "num", "quote": _clip(line)})
 
     if not ORIGIN.search(text):
@@ -179,9 +201,11 @@ def check(text: str, read_paths: list[str] | None = None, project_dir: str | Non
             if name.lower() not in read_low:
                 found.append({"code": "unread", "quote": f"не прочитан файл проекта «{name}»"})
 
-    if found and CHECK_CLAIM.search(text):
-        m = CHECK_CLAIM.search(text)
-        found.append({"code": "false_check", "quote": _clip(text[max(0, m.start() - 60): m.end() + 60])})
+    m = CHECK_CLAIM.search(text)
+    if found and m:
+        claim = text[max(0, m.start() - 300): m.end() + 300]
+        if any(CLAIM_TOPIC[f["code"]].search(claim) for f in found if f["code"] in CLAIM_TOPIC):
+            found.append({"code": "false_check", "quote": _clip(text[max(0, m.start() - 60): m.end() + 60])})
     return found
 
 

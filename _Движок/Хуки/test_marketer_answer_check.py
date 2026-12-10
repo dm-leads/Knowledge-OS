@@ -56,7 +56,7 @@ def test_origin_and_owner_missing():
 def test_false_check_only_with_violation():
     clean = "Чек-лист пройден ✓\n" + PAD
     assert "false_check" not in codes(m.check(clean))
-    dirty = "Станьте аналитиком за 2 месяца.\nЧек-лист пройден ✓\n" + PAD
+    dirty = "Станьте аналитиком за 2 месяца.\nЧек-лист пройден: обещаний результата нет ✓\n" + PAD
     assert "false_check" in codes(m.check(dirty))
 
 
